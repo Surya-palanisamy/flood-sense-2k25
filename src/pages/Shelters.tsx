@@ -78,7 +78,7 @@ export default function Shelters() {
           </button>
           <div className="flex items-center gap-2">
             <div className="bg-gray-200 rounded-full p-2">
-              <img src="public/admin.png" alt="John Doe" className="w-8 h-8 rounded-full" />
+              <img src="/admin.png" alt="John Doe" className="w-8 h-8 rounded-full" />
             </div>
             <span className="font-medium">Admin</span>
           </div>

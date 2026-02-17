@@ -68,7 +68,11 @@ export default function Dashboard() {
         const latestFeed = feeds[feeds.length - 1]
         const level = Math.max(0, parseFloat(latestFeed.field1)) // Ensure non-negative
   
-        const recentLevels = feeds
+        interface Feed {
+          field1: string
+        }
+
+        const recentLevels: number[] = (response.data.feeds as Feed[])
           .map(feed => parseFloat(feed.field1))
           .filter(val => !isNaN(val) && val >= 0) // filter valid positive levels only
   
@@ -306,12 +310,11 @@ export default function Dashboard() {
       </div>
 
       {/* Flood Predictions */}
-      {/* Flood Predictions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
         <div className="thingSpeak-graph-wrapper" style={{ paddingTop: "20px", paddingBottom: "20px" }}>
           <div className="thingSpeak-graph" style={{ height: "100%", width: "100%" }}>
             <iframe
-              src="https://thingspeak.com/channels/2901817/charts/1?bgcolor=%23ffffff&color=%230072bd&dynamic=true&type=line&update=15&width=2000&height=310"
+              src="https://thingspeak.com/channels/3262721/charts/1?bgcolor=%23ffffff&color=%230072bd&dynamic=true&type=line&update=15&width=2000&height=310"
               style={{
                 width: "100%",
                 height: "100%",

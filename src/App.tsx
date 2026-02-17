@@ -1,9 +1,22 @@
 "use client"
 
 import type React from "react"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation } from "react-router-dom"
-import { Bell, Home, Map, RouteIcon, Building2, PhoneCall, Droplets, Menu, X, LogOut } from "lucide-react"
+import {
+  Bell,
+  Home,
+  Map,
+  RouteIcon,
+  Building2,
+  PhoneCall,
+  Droplets,
+  Menu,
+  X,
+  LogOut,
+  User,
+  ChevronDown,
+} from "lucide-react"
 import Dashboard from "./pages/Dashboard"
 import MapView from "./pages/MapView"
 import Alerts from "./pages/Alerts"
@@ -11,6 +24,7 @@ import SafeRoutes from "./pages/SafeRoutes"
 import Shelters from "./pages/Shelters"
 import EmergencyHelp from "./pages/EmergencyHelp"
 import Login from "./pages/Login"
+import Profile from "./pages/Profile"
 import { AppProvider, useAppContext } from "./context/AppContext"
 import LoadingSpinner from "./components/LoadingSpinner"
 import Notifications from "./components/Notifications"
@@ -33,8 +47,11 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
 
 function AppContent() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false)
   const { isAuthenticated, user, logout, isLoading } = useAppContext()
   const location = useLocation()
+  const profileMenuRef = useRef<HTMLDivElement>(null)
+  const profileButtonRef = useRef<HTMLButtonElement>(null)
 
   // Expose the state setter for the Notifications component
   useEffect(() => {
@@ -55,6 +72,8 @@ function AppContent() {
     const handleClickOutside = (event: MouseEvent) => {
       const mobileMenu = document.querySelector('[data-mobile-menu="true"]')
       const hamburgerButton = document.querySelector('[data-hamburger="true"]')
+      const profileMenu = profileMenuRef.current
+      const profileButton = profileButtonRef.current
 
       if (
         isMobileMenuOpen &&
@@ -64,6 +83,16 @@ function AppContent() {
         !hamburgerButton.contains(event.target as Node)
       ) {
         setIsMobileMenuOpen(false)
+      }
+
+      if (
+        isProfileMenuOpen &&
+        profileMenu &&
+        profileButton &&
+        !profileMenu.contains(event.target as Node) &&
+        !profileButton.contains(event.target as Node)
+      ) {
+        setIsProfileMenuOpen(false)
       }
     }
 
@@ -75,6 +104,10 @@ function AppContent() {
 
   const toggleMobileMenu = () => {
     setIsMobileMenuOpen(!isMobileMenuOpen)
+  }
+
+  const toggleProfileMenu = () => {
+    setIsProfileMenuOpen((prev) => !prev)
   }
 
   if (isLoading) {
@@ -189,27 +222,52 @@ function AppContent() {
         </nav>
 
         <div className="absolute bottom-0 w-full p-4 border-t">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="bg-gray-200 rounded-full p-2">
-                <img
-                  src={user?.avatar || "/placeholder.svg?height=40&width=40"}
-                  alt={user?.name || "User"}
-                  className="w-8 h-8 rounded-full"
-                />
-              </div>
-              <div>
-                <div className="font-medium">{user?.name || "Admin User"}</div>
-                <div className="text-sm text-gray-500">{user?.email || "admin@floodwatch.com"}</div>
-              </div>
-            </div>
+          <div className="relative" ref={profileMenuRef}>
             <button
-              onClick={logout}
-              className="text-gray-500 hover:text-gray-700 p-2 rounded-full hover:bg-gray-100"
-              title="Logout"
+              ref={profileButtonRef}
+              onClick={toggleProfileMenu}
+              className="flex w-full items-center justify-between gap-3 rounded-lg p-2 hover:bg-gray-100"
+              aria-haspopup="menu"
+              aria-expanded={isProfileMenuOpen}
             >
-              <LogOut size={20} />
+              <div className="flex items-center gap-3">
+                <div className="bg-gray-200 rounded-full p-2">
+                  <img
+                    src={user?.avatar || "/placeholder.svg?height=40&width=40"}
+                    alt={user?.name || "User"}
+                    className="w-8 h-8 rounded-full"
+                  />
+                </div>
+                <div className="text-left">
+                  <div className="font-medium">{user?.name || "Admin User"}</div>
+                  <div className="text-sm text-gray-500">{user?.email || "admin@floodwatch.com"}</div>
+                </div>
+              </div>
+              <ChevronDown size={18} className="text-gray-500" />
             </button>
+
+            {isProfileMenuOpen && (
+              <div className="absolute bottom-14 left-0 w-full rounded-lg border border-gray-200 bg-white shadow-lg">
+                <Link
+                  to="/profile"
+                  onClick={() => setIsProfileMenuOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                >
+                  <User size={16} />
+                  Update Data
+                </Link>
+                <button
+                  onClick={() => {
+                    setIsProfileMenuOpen(false)
+                    logout()
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+                >
+                  <LogOut size={16} />
+                  Log out
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -262,6 +320,14 @@ function AppContent() {
             element={
               <ProtectedRoute>
                 <EmergencyHelp />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute>
+                <Profile />
               </ProtectedRoute>
             }
           />

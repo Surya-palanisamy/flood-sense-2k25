@@ -2,8 +2,16 @@
 
 import React from "react"
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react"
-import { ShoppingBag, Droplet, Home } from "lucide-react";
+import { ShoppingBag, Droplet, Home } from "lucide-react"
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User as FirebaseUser,
+} from "firebase/auth"
 import { tamilNaduDistricts, floodProneAreas, generateMockAlerts } from "../services/mapService"
+import { getFirebaseAuth, getGoogleProvider } from "../firebase/client"
 
 // Define types for our data
 export interface Volunteer {
@@ -134,6 +142,7 @@ interface AppContextType {
   clearAllAlerts: () => void
   sendEmergencyBroadcast: (message: string, district?: string) => Promise<void>
   getUserLocation: () => Promise<void>
+  refreshUserFromAuth: () => void
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined)
@@ -150,8 +159,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [mapAlerts, setMapAlerts] = useState<MapAlert[]>([])
   const [user, setUser] = useState<User | null>(null)
   const [isAuthenticated, setIsAuthenticated] = useState(false)
-  const [isLoading, setIsLoading] = useState(true)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [dataLoading, setDataLoading] = useState(true)
+  const isLoading = authLoading || dataLoading
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null)
+
+  useEffect(() => {
+    const auth = getFirebaseAuth()
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser: FirebaseUser | null) => {
+      setAuthLoading(true)
+
+      if (!firebaseUser) {
+        setUser(null)
+        setIsAuthenticated(false)
+        setAuthLoading(false)
+        return
+      }
+
+      setUser({
+        id: firebaseUser.uid,
+        name: firebaseUser.displayName ?? firebaseUser.email ?? "User",
+        email: firebaseUser.email ?? "",
+        role: "User",
+        avatar: firebaseUser.photoURL ?? "/placeholder.svg?height=40&width=40",
+      })
+      setIsAuthenticated(true)
+      setAuthLoading(false)
+    })
+
+    return () => unsubscribe()
+  }, [])
 
   // Load mock data on mount
   useEffect(() => {
@@ -183,7 +220,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }
 
   const loadMockData = async () => {
-    setIsLoading(true)
+    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -353,7 +390,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }))
     setAlerts(notificationAlerts)
 
-    setIsLoading(false)
+    setDataLoading(false)
   }
 
   const refreshData = async () => {
@@ -361,53 +398,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }
 
   const login = async (email: string, password: string): Promise<boolean> => {
-    setIsLoading(true)
-
-    // Simulate API delay
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-
-    if (email && password) {
-      setUser({
-        id: "user1",
-        name: "Admin User",
-        email: "admin@floodwatch.com",
-        role: "Admin",
-        avatar: "/placeholder.svg?height=40&width=40",
-      })
-      setIsAuthenticated(true)
-      setIsLoading(false)
+    try {
+      const auth = getFirebaseAuth()
+      await signInWithEmailAndPassword(auth, email, password)
       return true
+    } catch (err) {
+      console.error("Firebase login error:", err)
+      return false
     }
-
-    setIsLoading(false)
-    return false
   }
 
   const loginWithGoogle = async (): Promise<boolean> => {
-    setIsLoading(true)
-
-    // Simulate API delay
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-
-    setUser({
-      id: "user1",
-      name: "Admin User",
-      email: "admin@floodwatch.com",
-      role: "Admin",
-      avatar: "/placeholder.svg?height=40&width=40",
-    })
-    setIsAuthenticated(true)
-    setIsLoading(false)
-    return true
+    try {
+      const auth = getFirebaseAuth()
+      const provider = getGoogleProvider()
+      await signInWithPopup(auth, provider)
+      return true
+    } catch (err) {
+      console.error("Firebase Google login error:", err)
+      return false
+    }
   }
 
   const logout = () => {
+    const auth = getFirebaseAuth()
+    void signOut(auth)
     setUser(null)
     setIsAuthenticated(false)
   }
 
   const addEmergencyCase = async (emergencyCase: Omit<EmergencyCase, "id" | "timestamp">) => {
-    setIsLoading(true)
+    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
@@ -427,33 +448,33 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       type: emergencyCase.priority === "High" ? "error" : emergencyCase.priority === "Medium" ? "warning" : "info",
     })
 
-    setIsLoading(false)
+    setDataLoading(false)
   }
 
   const updateEmergencyCase = async (id: string, updates: Partial<EmergencyCase>) => {
-    setIsLoading(true)
+    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
 
     setEmergencyCases((prev) => prev.map((ec) => (ec.id === id ? { ...ec, ...updates } : ec)))
 
-    setIsLoading(false)
+    setDataLoading(false)
   }
 
   const deleteEmergencyCase = async (id: string) => {
-    setIsLoading(true)
+    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
 
     setEmergencyCases((prev) => prev.filter((ec) => ec.id !== id))
 
-    setIsLoading(false)
+    setDataLoading(false)
   }
 
   const updateHelpRequest = async (id: string, status: HelpRequest["status"]) => {
-    setIsLoading(true)
+    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
@@ -470,11 +491,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       })
     }
 
-    setIsLoading(false)
+    setDataLoading(false)
   }
 
   const assignTeam = async (emergencyCaseId: string, teamId: string) => {
-    setIsLoading(true)
+    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
@@ -506,7 +527,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       })
     }
 
-    setIsLoading(false)
+    setDataLoading(false)
   }
 
   const addAlert = (alert: Omit<Alert, "id" | "timestamp" | "read">) => {
@@ -529,7 +550,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }
 
   const sendEmergencyBroadcast = async (message: string, district?: string) => {
-    setIsLoading(true)
+    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -542,7 +563,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       type: "error",
     })
 
-    setIsLoading(false)
+    setDataLoading(false)
+  }
+
+  const refreshUserFromAuth = () => {
+    const auth = getFirebaseAuth()
+    const firebaseUser = auth.currentUser
+
+    if (!firebaseUser) {
+      setUser(null)
+      setIsAuthenticated(false)
+      return
+    }
+
+    setUser({
+      id: firebaseUser.uid,
+      name: firebaseUser.displayName ?? firebaseUser.email ?? "User",
+      email: firebaseUser.email ?? "",
+      role: "User",
+      avatar: firebaseUser.photoURL ?? "/placeholder.svg?height=40&width=40",
+    })
+    setIsAuthenticated(true)
   }
 
   return (
@@ -575,6 +616,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         clearAllAlerts,
         sendEmergencyBroadcast,
         getUserLocation,
+        refreshUserFromAuth,
       }}
     >
       {children}

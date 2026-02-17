@@ -47,11 +47,11 @@ import {
 // Fix for default marker icons in react-leaflet
 import icon from "leaflet/dist/images/marker-icon.png";
 import iconShadow from "leaflet/dist/images/marker-shadow.png";
-import tower from "../../public/images/tower.png";
-import newRoad from "../../public/images/new-road.png";
-import blockedRoad from "../../public/images/p-2.png";
-import shelter from "../../public/images/shelter.png";
-import sjf from "../../public/images/sjf.png";
+const tower = "/images/tower.png";
+const newRoad = "/images/new-road.png";
+const blockedRoad = "/images/p-2.png";
+const shelter = "/images/shelter.png";
+const sjf = "/images/sjf.png";
 
 const DefaultIcon = L.icon({
   iconUrl: icon,

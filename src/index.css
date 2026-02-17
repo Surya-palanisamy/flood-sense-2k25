@@ -1,6 +1,103 @@
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap");
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  --night-950: #0a0f1a;
+  --night-900: #0b1220;
+  --night-850: #101a2b;
+  --glow-500: #38bdf8;
+  --glow-400: #5eead4;
+}
+
+body {
+  font-family: "Instrument Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+.font-display {
+  font-family: "Space Grotesk", "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+}
+
+.login-stage {
+  background:
+    radial-gradient(1200px 600px at 12% 18%, rgba(56, 189, 248, 0.25), transparent 60%),
+    radial-gradient(900px 500px at 90% 10%, rgba(94, 234, 212, 0.2), transparent 55%),
+    linear-gradient(180deg, var(--night-900) 0%, var(--night-950) 100%);
+}
+
+.login-grid {
+  background-image: linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+  background-size: 36px 36px;
+  opacity: 0.4;
+}
+
+.login-card {
+  background: rgba(12, 18, 28, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: 0 30px 80px rgba(2, 6, 23, 0.55);
+  backdrop-filter: blur(16px);
+}
+
+.login-orb {
+  position: absolute;
+  width: 360px;
+  height: 360px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.35), transparent 70%);
+  top: -80px;
+  left: -60px;
+}
+
+.login-orb.secondary {
+  width: 420px;
+  height: 420px;
+  top: auto;
+  bottom: -140px;
+  right: -120px;
+  left: auto;
+  background: radial-gradient(circle, rgba(94, 234, 212, 0.3), transparent 70%);
+}
+
+.login-fade {
+  animation: loginFade 0.7s ease both;
+}
+
+.login-fade-200 {
+  animation: loginFade 0.7s ease both;
+  animation-delay: 160ms;
+}
+
+.float-slow {
+  animation: float 12s ease-in-out infinite;
+}
+
+.float-slower {
+  animation: float 16s ease-in-out infinite;
+}
+
+@keyframes loginFade {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(18px);
+  }
+}
 
 .leaflet-container {
   width: 100%;

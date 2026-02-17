@@ -99,10 +99,10 @@ const sampleTeams = [
     location: "T. Nagar",
     status: "Active",
     members: [
-      { profileImage: "public/admin.png" },
-      { profileImage: "public/p-2.png" },
-      { profileImage: "public/p-4.png" },
-      { profileImage: "public/admin.png" },
+      { profileImage: "/admin.png" },
+      { profileImage: "/p-2.png" },
+      { profileImage: "/p-4.png" },
+      { profileImage: "/admin.png" },
       
     ],
   },
@@ -112,11 +112,11 @@ const sampleTeams = [
     location: "Adyar",
     status: "On Call",
     members: [
-      { profileImage: "public/p-4.png" },
-      { profileImage: "public/p-3.png" },
-      { profileImage: "public/admin.png" },
-      { profileImage: "public/p-4.png" },
-      { profileImage: "public/p-3.png" },
+      { profileImage: "/p-4.png" },
+      { profileImage: "/p-3.png" },
+      { profileImage: "/admin.png" },
+      { profileImage: "/p-4.png" },
+      { profileImage: "/p-3.png" },
     ],
   },
   {
@@ -125,10 +125,10 @@ const sampleTeams = [
     location: "Mylapore",
     status: "Inactive",
     members: [
-      { profileImage: "public/p-4.png" },
-      { profileImage: "public/admin.png" },
-      { profileImage: "public/admin.png" },
-      { profileImage: "public/p-4.png" },
+      { profileImage: "/p-4.png" },
+      { profileImage: "/admin.png" },
+      { profileImage: "/admin.png" },
+      { profileImage: "/p-4.png" },
      
     ],
   },
