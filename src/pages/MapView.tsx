@@ -1,5 +1,4 @@
 "use client";
-import React from "react";
 import { useState, useEffect, useRef } from "react";
 import {
   Search,
@@ -23,7 +22,8 @@ import {
   ArrowRight,
   ArrowLeft,
 } from "lucide-react";
-import { useAppContext } from "../context/AppContext";
+import { useAppContext } from "../context/AppContext"
+import { useLanguage } from "../i18n/LanguageContext";
 import LoadingSpinner from "../components/LoadingSpinner";
 import * as MapService from "../services/mapService";
 import {
@@ -33,6 +33,7 @@ import {
   Popup,
   Circle,
   useMap,
+  useMapEvents,
 } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
@@ -43,15 +44,16 @@ import {
   formatDistance,
   formatDuration,
 } from "../services/routingservice";
+import { fetchDynamicFloods, type DynamicArea } from "../services/dynamicData";
 
 // Fix for default marker icons in react-leaflet
 import icon from "leaflet/dist/images/marker-icon.png";
 import iconShadow from "leaflet/dist/images/marker-shadow.png";
 const tower = "/images/tower.png";
 const newRoad = "/images/new-road.png";
+const sjf = "/images/sjf.png";
 const blockedRoad = "/images/p-2.png";
 const shelter = "/images/shelter.png";
-const sjf = "/images/sjf.png";
 
 const DefaultIcon = L.icon({
   iconUrl: icon,
@@ -61,19 +63,6 @@ const DefaultIcon = L.icon({
 });
 
 L.Marker.prototype.options.icon = DefaultIcon;
-
-// Custom icons for blocked roads and shelters
-const blockedRoadIcon = new L.Icon({
-  iconUrl: blockedRoad,
-  iconSize: [32, 32],
-  iconAnchor: [16, 16],
-});
-
-const shelterIcon = new L.Icon({
-  iconUrl: shelter,
-  iconSize: [32, 32],
-  iconAnchor: [16, 32],
-});
 
 interface Alert {
   id: string;
@@ -100,6 +89,7 @@ interface FloodData {
     coordinates: [number, number];
     isOutsideFloodZone: boolean;
   }[];
+  recommendation?: string;
   lastUpdated: string;
 }
 
@@ -112,13 +102,37 @@ function ChangeView({
   zoom: number;
 }) {
   const map = useMap();
-  map.setView(center, zoom);
+  useEffect(() => {
+    map.setView(center, zoom);
+  }, [map, center, zoom]);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => map.invalidateSize());
+    observer.observe(map.getContainer());
+    return () => observer.disconnect();
+  }, [map]);
+  return null;
+}
+
+// Click-to-set-start picker (used when GPS is unavailable, e.g. on plain HTTP)
+function MapClickPicker({
+  enabled,
+  onPick,
+}: {
+  enabled: boolean;
+  onPick: (pos: [number, number]) => void;
+}) {
+  useMapEvents({
+    click(e) {
+      if (enabled) onPick([e.latlng.lat, e.latlng.lng]);
+    },
+  });
   return null;
 }
 
 export default function MapView() {
-  const { isLoading, refreshData, mapAlerts, addAlert, userLocation } =
+  const { isLoading, refreshData, mapAlerts, addAlert, userLocation, getUserLocation } =
     useAppContext();
+  const { t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDistrict, setSelectedDistrict] = useState("All Districts");
   const [selectedLocality, setSelectedLocality] = useState("All Localities");
@@ -130,6 +144,7 @@ export default function MapView() {
   const [refreshing, setRefreshing] = useState(false);
   const [showAlertDetails, setShowAlertDetails] = useState<string | null>(null);
   const [fullScreenMap, setFullScreenMap] = useState(false);
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
   const [mapCenter, setMapCenter] = useState<[number, number]>([
     13.0827, 80.2707,
   ]); // Chennai center
@@ -160,6 +175,11 @@ export default function MapView() {
   const [selectedLocation, setSelectedLocation] = useState<FloodData | null>(
     null
   );
+  const [pickedStart, setPickedStart] = useState<[number, number] | null>(null);
+  const [pickingStart, setPickingStart] = useState(false);
+  const effectiveStart = pickedStart
+    ? { lat: pickedStart[0], lng: pickedStart[1] }
+    : userLocation;
   const [floodData, setFloodData] = useState<FloodData[]>([]);
   const [activeRoute, setActiveRoute] = useState<RouteInstructions | null>(
     null
@@ -176,12 +196,78 @@ export default function MapView() {
     destinationCoords: [number, number];
   } | null>(null);
 
-  // Set alerts from context
+  // Set alerts from context (fallback until live data loads)
+  const dynamicLoadedRef = useRef(false);
   useEffect(() => {
-    if (mapAlerts.length > 0) {
+    if (mapAlerts.length > 0 && !dynamicLoadedRef.current) {
       setAlerts(mapAlerts);
     }
   }, [mapAlerts]);
+
+  // Live dynamic flood data: rainfall-based risk zones, alerts and water levels
+  useEffect(() => {
+    let alive = true;
+    const loadDynamic = async () => {
+      try {
+        const data = await fetchDynamicFloods();
+        if (!alive) return;
+        dynamicLoadedRef.current = true;
+        setAlerts(data.alerts);
+        const polygonFor = (a: DynamicArea): [number, number][] => {
+          const r = a.severity === "Critical" ? 0.09 : a.severity === "High" ? 0.07 : 0.05;
+          const [lat, lng] = a.coordinates;
+          return [
+            [lat + r, lng],
+            [lat + r * 0.4, lng + r],
+            [lat - r * 0.4, lng + r],
+            [lat - r, lng],
+            [lat - r * 0.4, lng - r],
+            [lat + r * 0.4, lng - r],
+          ] as [number, number][];
+        };
+        setFloodZones(
+          data.areas.map((a) => ({
+            name: a.name,
+            coordinates: polygonFor(a),
+            severity: a.severity === "Low" ? "Safe" : a.severity,
+          }))
+        );
+        setFloodData((prev) =>
+          prev.map((fd) => {
+            const a = data.areas.find((x) => x.name === fd.area);
+            if (!a) return fd;
+            return {
+              ...fd,
+              rainfall: a.rainfallTodayMm,
+              riskLevel: a.severity,
+              currentWaterLevel: a.estimatedWaterLevel,
+              predictedWaterLevel: a.mlPredictedLevel ?? a.predictedWaterLevel,
+              recommendation: a.recommendation,
+              lastUpdated: new Date(data.updatedAt).toLocaleTimeString(),
+            };
+          })
+        );
+        setSensorLocations((prev) =>
+          prev.map((s) => {
+            const a = data.areas.find(
+              (x) => Math.abs(x.coordinates[0] - s.coordinates[0]) < 0.05 && Math.abs(x.coordinates[1] - s.coordinates[1]) < 0.05
+            );
+            return a && a.severity === "Critical"
+              ? { ...s, status: "warning" as typeof s.status }
+              : s;
+          })
+        );
+      } catch (e) {
+        console.error("Dynamic flood data unavailable, keeping static map data:", e);
+      }
+    };
+    loadDynamic();
+    const interval = setInterval(loadDynamic, 5 * 60 * 1000);
+    return () => {
+      alive = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   // Set user location as map center if available
   useEffect(() => {
@@ -884,9 +970,9 @@ export default function MapView() {
     setMapZoom(16);
 
     // Calculate route to alert if user location is available
-    if (userLocation) {
+    if (effectiveStart) {
       calculateRoute(
-        { lat: userLocation.lat, lng: userLocation.lng },
+        { lat: effectiveStart.lat, lng: effectiveStart.lng },
         { lat: alert.coordinates[0], lng: alert.coordinates[1] }
       );
       setNavigationDestination(alert.location);
@@ -894,7 +980,7 @@ export default function MapView() {
       addAlert({
         title: "Navigation Error",
         message:
-          "Your location is required for navigation. Please enable location services.",
+          "Set your start location first: use Pick start on map or choose your area, then try again.",
         type: "error",
       });
     }
@@ -922,11 +1008,11 @@ export default function MapView() {
   };
 
   const handleNavigateViaSafeRoute = (routeName: string, areaName: string) => {
-    if (!userLocation) {
+    if (!effectiveStart) {
       addAlert({
         title: "Navigation Error",
         message:
-          "Your location is required for navigation. Please enable location services.",
+          "Set your start location first: use Pick start on map or choose your area, then try again.",
         type: "error",
       });
       return;
@@ -944,7 +1030,7 @@ export default function MapView() {
 
     // Calculate route to the shelter
     calculateRoute(
-      { lat: userLocation.lat, lng: userLocation.lng },
+      { lat: effectiveStart.lat, lng: effectiveStart.lng },
       { lat: shelter.coordinates[0], lng: shelter.coordinates[1] }
     );
     setNavigationDestination(`${shelter.name} via ${routeName}`);
@@ -954,16 +1040,17 @@ export default function MapView() {
     start: { lat: number; lng: number },
     end: { lat: number; lng: number }
   ) => {
-    if (!userLocation) {
+    if (!effectiveStart) {
       addAlert({
         title: "Navigation Error",
         message:
-          "Your location is required for navigation. Please enable location services.",
+          "Set your start location first: use Pick start on map or choose your area, then try again.",
         type: "error",
       });
       return;
     }
 
+    setMobilePanelOpen(false);
     setIsCalculatingRoute(true);
     setActiveRoute(null);
     setShowNavigationPanel(false); // Reset navigation panel
@@ -1088,11 +1175,11 @@ export default function MapView() {
     lat: number;
     lng: number;
   }) => {
-    if (!userLocation) {
+    if (!effectiveStart) {
       addAlert({
         title: "Navigation Error",
         message:
-          "Your location is required for navigation. Please enable location services.",
+          "Set your start location first: use Pick start on map or choose your area, then try again.",
         type: "error",
       });
       return;
@@ -1258,7 +1345,7 @@ export default function MapView() {
   // Add a function to find a safe exit point from a flood zone
   const findSafeExitPoint = (
     floodZoneCoordinates: [number, number][],
-    userLocation: { lat: number; lng: number }
+    effectiveStart: { lat: number; lng: number }
   ): [number, number] => {
     // Calculate the center of the flood zone
     const centerLat =
@@ -1275,8 +1362,8 @@ export default function MapView() {
     for (let i = 0; i < floodZoneCoordinates.length; i++) {
       const point = floodZoneCoordinates[i];
       const distance = calculateDistance(
-        userLocation.lat,
-        userLocation.lng,
+        effectiveStart.lat,
+        effectiveStart.lng,
         point[0],
         point[1]
       );
@@ -1289,11 +1376,12 @@ export default function MapView() {
 
     if (!closestEdgePoint) {
       // Fallback: move away from center
-      const angle = Math.random() * 2 * Math.PI;
-      const distance = 0.01; // ~1km
+      const awayLat = effectiveStart.lat - centerLat;
+      const awayLng = effectiveStart.lng - centerLng;
+      const awayMag = Math.hypot(awayLat, awayLng) || 1;
       return [
-        userLocation.lat + Math.sin(angle) * distance,
-        userLocation.lng + Math.cos(angle) * distance,
+        effectiveStart.lat + (awayLat / awayMag) * 0.01,
+        effectiveStart.lng + (awayLng / awayMag) * 0.01,
       ];
     }
 
@@ -1315,11 +1403,11 @@ export default function MapView() {
     coordinates: [number, number];
     isOutsideFloodZone?: boolean;
   }) => {
-    if (!userLocation) {
+    if (!effectiveStart) {
       addAlert({
         title: "Navigation Error",
         message:
-          "Your location is required for navigation. Please enable location services.",
+          "Set your start location first: use Pick start on map or choose your area, then try again.",
         type: "error",
       });
       return;
@@ -1334,12 +1422,12 @@ export default function MapView() {
     // If the shelter is outside the flood zone, calculate multiple routes
     if (shelter.isOutsideFloodZone) {
       // Calculate multiple routes to different shelters, prioritizing this one
-      calculateMultipleRoutes({ lat: userLocation.lat, lng: userLocation.lng });
+      calculateMultipleRoutes({ lat: effectiveStart.lat, lng: effectiveStart.lng });
       setNavigationDestination(shelter.name);
     } else {
       // For shelters inside flood zones, just calculate a direct route
       calculateRoute(
-        { lat: userLocation.lat, lng: userLocation.lng },
+        { lat: effectiveStart.lat, lng: effectiveStart.lng },
         { lat: shelter.coordinates[0], lng: shelter.coordinates[1] }
       );
       setNavigationDestination(shelter.name);
@@ -1389,32 +1477,6 @@ export default function MapView() {
     }
   };
 
-  const getRoadStatusColor = (status: string) => {
-    switch (status) {
-      case "blocked":
-        return "#FF0000"; // Red
-      case "damaged":
-        return "#FFA500"; // Orange
-      case "demolished":
-        return "#800080"; // Purple
-      default:
-        return "#000000"; // Black (fallback)
-    }
-  };
-
-  const getSensorStatusColor = (status: string) => {
-    switch (status) {
-      case "active":
-        return "#00cc00"; // Green
-      case "warning":
-        return "#ffcc00"; // Yellow
-      case "offline":
-        return "#ff0000"; // Red
-      default:
-        return "#999999"; // Gray
-    }
-  };
-
   const getRiskBadgeColor = (riskLevel: string) => {
     switch (riskLevel) {
       case "Critical":
@@ -1457,13 +1519,26 @@ export default function MapView() {
 
   return (
     <div
-      className={`flex ${
-        fullScreenMap ? "h-screen fixed inset-0 z-50 bg-white" : "h-screen"
+      className={`flex min-w-0 overflow-hidden ${
+        fullScreenMap ? "fixed inset-0 z-50 bg-white h-[100dvh]" : "relative h-[calc(100dvh-4rem)] lg:h-[100dvh]"
       }`}
     >
-      {/* Left Sidebar - Enhanced with detailed flood information */}
+      {mobilePanelOpen && !fullScreenMap && (
+        <button
+          aria-label="Close map filters"
+          className="absolute inset-0 z-20 bg-black/30 lg:hidden"
+          onClick={() => setMobilePanelOpen(false)}
+        />
+      )}
+      {/* Left Sidebar - mobile overlay, desktop side panel */}
       {!fullScreenMap && (
-        <div className="w-96 bg-white border-r overflow-y-auto flex flex-col">
+        <div className={`${mobilePanelOpen ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-[calc(100%-3.5rem)] max-w-96 bg-white border-r overflow-y-auto flex-col shadow-xl lg:shadow-none lg:static lg:flex lg:w-80 xl:w-96 lg:shrink-0`}>
+          <div className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b bg-white px-4 py-3 lg:hidden">
+            <span className="font-semibold">{t("map_filters")}</span>
+            <button type="button" onClick={() => setMobilePanelOpen(false)} className="shrink-0 rounded-lg p-2 hover:bg-gray-100" aria-label="Close map filters">
+              <X size={20} />
+            </button>
+          </div>
           {selectedLocation ? (
             <div className="p-4">
               <div className="flex justify-between items-center mb-4">
@@ -1480,7 +1555,7 @@ export default function MapView() {
 
               <div className="mb-6">
                 <div className="flex justify-between items-center mb-2">
-                  <h3 className="font-medium text-lg">Flood Status</h3>
+                  <h3 className="font-medium text-lg">{t("map_flood_status")}</h3>
                   <span
                     className={`px-2 py-1 rounded-full text-xs ${getRiskBadgeColor(
                       selectedLocation.riskLevel
@@ -1495,7 +1570,7 @@ export default function MapView() {
                     <Droplets className="text-blue-500" size={20} />
                     <div>
                       <p className="text-sm text-gray-600">
-                        Current Water Level
+                        {t("map_current_water")}
                       </p>
                       <p className="font-medium">
                         {selectedLocation.currentWaterLevel} meters
@@ -1507,7 +1582,7 @@ export default function MapView() {
                     <ArrowUp className="text-red-500" size={20} />
                     <div>
                       <p className="text-sm text-gray-600">
-                        AI Predicted Level (Next 6 hrs)
+                        {t("map_predicted_6h")}
                       </p>
                       <p className="font-medium">
                         {selectedLocation.predictedWaterLevel} meters
@@ -1530,7 +1605,7 @@ export default function MapView() {
                     <div>
                       <p className="text-sm text-gray-600">Rainfall</p>
                       <p className="font-medium">
-                        {selectedLocation.rainfall} cm in last 24 hrs
+                        {selectedLocation.rainfall} mm in last 24 hrs
                       </p>
                     </div>
                   </div>
@@ -1538,7 +1613,13 @@ export default function MapView() {
               </div>
 
               <div className="mb-6">
-                <h3 className="font-medium text-lg mb-2">Safe Routes</h3>
+                {selectedLocation.recommendation && (
+                  <div className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                    <div className="font-medium text-sm mb-1">{t("ai_recommendation")}</div>
+                    <p className="text-sm text-gray-700">{selectedLocation.recommendation}</p>
+                  </div>
+                )}
+                <h3 className="font-medium text-lg mb-2">{t("map_safe_routes")}</h3>
                 <div className="bg-gray-50 rounded-lg p-4">
                   <ul className="space-y-2">
                     {selectedLocation.safeRoutes.map((route, index) => (
@@ -1571,7 +1652,7 @@ export default function MapView() {
               </div>
 
               <div className="mb-4">
-                <h3 className="font-medium text-lg mb-2">Nearby Shelters</h3>
+                <h3 className="font-medium text-lg mb-2">{t("map_nearby_shelters")}</h3>
                 <div className="space-y-3">
                   {selectedLocation.nearbyShelters.map((shelter, index) => (
                     <div
@@ -1642,7 +1723,7 @@ export default function MapView() {
               <div className="relative mb-4">
                 <input
                   type="text"
-                  placeholder="Search areas..."
+                  placeholder={t("map_search")}
                   className="w-full pl-10 pr-4 py-2 border rounded-lg"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -1654,10 +1735,73 @@ export default function MapView() {
               </div>
 
               <div className="mb-6">
-                <h3 className="font-medium mb-2">Filters</h3>
+                <h3 className="font-medium mb-2">{t("map_start_location")}</h3>
+                {effectiveStart ? (
+                  <p className="text-sm text-gray-600">
+                    Using:{" "}
+                    {pickedStart
+                      ? `picked (${pickedStart[0].toFixed(4)}, ${pickedStart[1].toFixed(4)})`
+                      : "your GPS location"}
+                  </p>
+                ) : (
+                  <p className="text-sm text-red-600">
+                    No location set — routes need a correct start point. Pick it on the map or choose your area below.
+                  </p>
+                )}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    onClick={() => { setPickingStart((v) => !v); setMobilePanelOpen(false); }}
+                    className={`px-3 py-2 rounded-lg text-sm ${
+                      pickingStart ? "bg-blue-500 text-white" : "bg-gray-100 hover:bg-gray-200"
+                    }`}
+                  >
+                    {pickingStart ? t("map_click_map") : t("map_pick_start")}
+                  </button>
+                  <button
+                    onClick={() => {
+                      void getUserLocation();
+                    }}
+                    className="px-3 py-2 rounded-lg text-sm bg-gray-100 hover:bg-gray-200"
+                  >
+                    {t("map_use_gps")}
+                  </button>
+                  {pickedStart && (
+                    <button
+                      onClick={() => setPickedStart(null)}
+                      className="px-3 py-2 rounded-lg text-sm text-red-600 bg-gray-100 hover:bg-gray-200"
+                    >
+                      {t("map_clear_picked")}
+                    </button>
+                  )}
+                </div>
+                <select
+                  className="w-full mt-2 border rounded-lg p-2"
+                  value=""
+                  onChange={(e) => {
+                    const zone = floodZones.find((z) => z.name === e.target.value);
+                    if (zone && zone.coordinates.length > 0) {
+                      const lat = zone.coordinates.reduce((s, c) => s + c[0], 0) / zone.coordinates.length;
+                      const lng = zone.coordinates.reduce((s, c) => s + c[1], 0) / zone.coordinates.length;
+                      setPickedStart([lat, lng]);
+                      setMapCenter([lat, lng]);
+                      setMapZoom(13);
+                    }
+                  }}
+                >
+                  <option value="">{t("map_choose_area")}</option>
+                  {floodZones.map((z) => (
+                    <option key={z.name} value={z.name}>
+                      {z.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="mb-6">
+                <h3 className="font-medium mb-2">{t("map_filters")}</h3>
                 <div className="space-y-4">
                   <div>
-                    <label className="text-sm text-gray-600">District</label>
+                    <label className="text-sm text-gray-600">{t("map_district")}</label>
                     <select
                       className="w-full mt-1 border rounded-lg p-2"
                       value={selectedDistrict}
@@ -1688,7 +1832,7 @@ export default function MapView() {
                     </select>
                   </div>
                   <div>
-                    <label className="text-sm text-gray-600">Locality</label>
+                    <label className="text-sm text-gray-600">{t("map_locality")}</label>
                     <select
                       className="w-full mt-1 border rounded-lg p-2"
                       value={selectedLocality}
@@ -1709,7 +1853,7 @@ export default function MapView() {
                   </div>
                   <div>
                     <label className="text-sm text-gray-600">
-                      Severity Level
+                      {t("map_severity")}
                     </label>
                     <div className="flex flex-wrap gap-2 mt-1">
                       {["Low", "Medium", "High", "Critical"].map((level) => (
@@ -1864,7 +2008,7 @@ export default function MapView() {
       )}
 
       {/* Main Map Area */}
-      <div className={`flex-1 relative ${fullScreenMap ? "w-full" : ""}`}>
+      <div className={`flex-1 min-w-0 relative ${fullScreenMap ? "w-full" : ""}`}>
         <div className="absolute inset-0 z-0">
           <MapContainer
             center={mapCenter}
@@ -1878,6 +2022,18 @@ export default function MapView() {
             }}
           >
             <ChangeView center={mapCenter} zoom={mapZoom} />
+            <MapClickPicker
+              enabled={pickingStart}
+              onPick={(pos) => {
+                setPickedStart(pos);
+                setPickingStart(false);
+                addAlert({
+                  title: "Start location set",
+                  message: `Routes will start from ${pos[0].toFixed(4)}, ${pos[1].toFixed(4)}.`,
+                  type: "success",
+                });
+              }}
+            />
 
             {/* Base map layer */}
             {mapType === "street" ? (
@@ -2060,9 +2216,9 @@ export default function MapView() {
               ))}
 
             {/* User location marker */}
-            {userLocation && (
+            {effectiveStart && (
               <Marker
-                position={[userLocation.lat, userLocation.lng]}
+                position={[effectiveStart.lat, effectiveStart.lng]}
                 icon={
                   new L.Icon({
                     iconUrl:
@@ -2078,7 +2234,7 @@ export default function MapView() {
               >
                 <Popup>
                   <div className="p-1">
-                    <p className="font-medium">Your Location</p>
+                    <p className="font-medium">{pickedStart ? "Start (picked on map)" : "Your Location"}</p>
                   </div>
                 </Popup>
               </Marker>
@@ -2108,7 +2264,7 @@ export default function MapView() {
                     position={shelter.coordinates}
                     icon={
                       new L.Icon({
-                        iconUrl: shelter.isOutsideFloodZone ? shelter : sjf, // Different icon for safe shelters
+                        iconUrl: shelter.isOutsideFloodZone ? sjf : "/images/shelter.png", // Different icon for safe shelters
                         iconSize: [32, 32],
                         iconAnchor: [16, 32],
                       })
@@ -2153,6 +2309,16 @@ export default function MapView() {
           </MapContainer>
         </div>
 
+        {!fullScreenMap && (
+          <button
+            type="button"
+            aria-expanded={mobilePanelOpen}
+            onClick={() => setMobilePanelOpen(true)}
+            className="absolute top-4 left-3 z-10 max-w-[calc(100%-5rem)] rounded-lg border bg-white px-3 py-2 text-sm font-medium shadow-md lg:hidden"
+          >
+            {t("map_filters")}
+          </button>
+        )}
         {/* Map Controls */}
         <div className="absolute top-4 right-4 z-10 flex flex-col gap-2">
           <button
@@ -2183,10 +2349,22 @@ export default function MapView() {
             <Layers size={20} />
           </button>
 
-          {userLocation && (
+          <button
+            onClick={() => { setPickingStart((v) => !v); setMobilePanelOpen(false); }}
+            className={
+              pickingStart
+                ? "bg-blue-500 text-white p-2 rounded-lg shadow-md"
+                : "bg-white p-2 rounded-lg shadow-md hover:bg-gray-100"
+            }
+            title="Pick start location on map"
+          >
+            <Navigation2 size={20} />
+          </button>
+
+          {effectiveStart && (
             <button
               onClick={() => {
-                setMapCenter([userLocation.lat, userLocation.lng]);
+                setMapCenter([effectiveStart.lat, effectiveStart.lng]);
                 setMapZoom(15);
               }}
               className="bg-white p-2 rounded-lg shadow-md hover:bg-gray-100"
@@ -2196,12 +2374,12 @@ export default function MapView() {
             </button>
           )}
 
-          {userLocation && (
+          {effectiveStart && (
             <button
               onClick={() =>
                 calculateMultipleRoutes({
-                  lat: userLocation.lat,
-                  lng: userLocation.lng,
+                  lat: effectiveStart.lat,
+                  lng: effectiveStart.lng,
                 })
               }
               className="bg-white p-2 rounded-lg shadow-md hover:bg-gray-100"

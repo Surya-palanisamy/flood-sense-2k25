@@ -1,7 +1,7 @@
 "use client"
 
-import React from "react"
 import { useState, useEffect } from "react"
+import { useAppContext } from "../context/AppContext"
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from "react-leaflet"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
@@ -256,7 +256,7 @@ function RiskLegend() {
 }
 
 // Map center adjustment component
-function MapCenterAdjust({ center }) {
+function MapCenterAdjust({ center }: { center: [number, number] }) {
   const map = useMap()
   useEffect(() => {
     map.setView(center, 12)
@@ -267,14 +267,13 @@ function MapCenterAdjust({ center }) {
 // Map Component
 function MapViews() {
   // Chennai coordinates
-  const [mapCenter, setMapCenter] = useState([13.0827, 80.2707])
+  const [mapCenter] = useState<[number, number]>([13.0827, 80.2707])
 
   // Fix for Leaflet icon issues in Next.js
   useEffect(() => {
     // Only run on client side
     if (typeof window !== "undefined") {
-      // @ts-ignore
-      delete L.Icon.Default.prototype._getIconUrl
+      delete (L.Icon.Default.prototype as { _getIconUrl?: unknown })._getIconUrl
       L.Icon.Default.mergeOptions({
         iconRetinaUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon-2x.png",
         iconUrl: "https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon.png",
@@ -284,7 +283,7 @@ function MapViews() {
   }, [])
 
   // Get volunteer icon based on risk level
-  const getVolunteerIcon = (riskLevel) => {
+  const getVolunteerIcon = (riskLevel: string) => {
     const iconColor = riskLevel === "high" ? "red" : riskLevel === "medium" ? "orange" : "Green"
 
     return new L.DivIcon({
@@ -315,7 +314,7 @@ function MapViews() {
         {riskAreas.map((area) => (
           <Circle
             key={area.id}
-            center={area.center}
+            center={area.center as [number, number]}
             radius={area.radius}
             pathOptions={{
               fillColor: area.color,
@@ -338,7 +337,7 @@ function MapViews() {
 
         {/* Render volunteer markers */}
         {sampleVolunteers.map((volunteer) => (
-          <Marker key={volunteer.id} position={volunteer.position} icon={getVolunteerIcon(volunteer.riskLevel)}>
+          <Marker key={volunteer.id} position={volunteer.position as [number, number]} icon={getVolunteerIcon(volunteer.riskLevel)}>
             <Popup>
               <div className="p-1">
                 <h3 className="font-bold">{volunteer.name}</h3>
@@ -367,11 +366,12 @@ function MapViews() {
 
 // Main Component
 export default function EmergencyHelp() {
+  const { sendEmergencyBroadcast } = useAppContext()
   const [searchQuery, setSearchQuery] = useState("")
   const [broadcastMessage, setBroadcastMessage] = useState("")
   const [showBroadcastModal, setShowBroadcastModal] = useState(false)
-  const [selectedTeamId, setSelectedTeamId] = useState(null)
-  const [selectedEmergencyId, setSelectedEmergencyId] = useState(null)
+  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null)
+  const [selectedEmergencyId, setSelectedEmergencyId] = useState<string | null>(null)
   const [showAssignTeamModal, setShowAssignTeamModal] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
@@ -415,7 +415,8 @@ export default function EmergencyHelp() {
     setRefreshing(false)
   }
 
-  const handleUpdateHelpRequest = async (id, status) => {
+  const handleUpdateHelpRequest = async (_id: string, _status: string) => {
+    console.log("Updating help request", _id, _status)
     setIsLoading(true)
     // Simulate API call
     await new Promise((resolve) => setTimeout(resolve, 500))
@@ -435,17 +436,21 @@ export default function EmergencyHelp() {
   }
 
   const handleSendBroadcast = async () => {
-    if (broadcastMessage.trim()) {
-      setIsLoading(true)
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 500))
+    if (!broadcastMessage.trim()) return
+    setIsLoading(true)
+    try {
+      // Admin broadcasts to all users; normal users send it to the admin for verification
+      await sendEmergencyBroadcast(broadcastMessage.trim())
       setBroadcastMessage("")
       setShowBroadcastModal(false)
+    } catch (e) {
+      console.error("Failed to send broadcast:", e)
+    } finally {
       setIsLoading(false)
     }
   }
 
-  const openAssignTeamModal = (emergencyId) => {
+  const openAssignTeamModal = (emergencyId: string) => {
     setSelectedEmergencyId(emergencyId)
     setShowAssignTeamModal(true)
   }

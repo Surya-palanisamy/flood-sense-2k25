@@ -16,6 +16,9 @@ import {
   LogOut,
   User,
   ChevronDown,
+  Moon,
+  Sun,
+  CloudSun,
 } from "lucide-react"
 import Dashboard from "./pages/Dashboard"
 import MapView from "./pages/MapView"
@@ -25,9 +28,11 @@ import Shelters from "./pages/Shelters"
 import EmergencyHelp from "./pages/EmergencyHelp"
 import Login from "./pages/Login"
 import Profile from "./pages/Profile"
+import WeatherForecast from "./pages/WeatherForecast"
 import { AppProvider, useAppContext } from "./context/AppContext"
 import LoadingSpinner from "./components/LoadingSpinner"
 import Notifications from "./components/Notifications"
+import { LanguageProvider, LanguageSwitcher, useLanguage } from "./i18n/LanguageContext"
 
 // Protected route component
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
@@ -47,20 +52,31 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
 
 function AppContent() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+  const [theme, setTheme] = useState<"light" | "dark">(
+    () => (localStorage.getItem("floodTheme") as "light" | "dark" | null) ?? "light"
+  )
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark")
+    localStorage.setItem("floodTheme", theme)
+  }, [theme])
+
+  const ThemeToggle = () => (
+    <button
+      onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+      className="p-2 rounded-full bg-gray-100 hover:opacity-80 text-gray-700 dark:bg-white/10 dark:text-gray-100"
+      title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      aria-label="Toggle dark mode"
+    >
+      {theme === "dark" ? <Sun size={20} /> : <Moon size={20} />}
+    </button>
+  )
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false)
   const { isAuthenticated, user, logout, isLoading } = useAppContext()
+  const { t } = useLanguage()
   const location = useLocation()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const profileButtonRef = useRef<HTMLButtonElement>(null)
-
-  // Expose the state setter for the Notifications component
-  useEffect(() => {
-    ;(window as any).__setIsMobileMenuOpen = setIsMobileMenuOpen
-
-    return () => {
-      delete (window as any).__setIsMobileMenuOpen
-    }
-  }, [])
 
   // Close mobile menu when route changes
   useEffect(() => {
@@ -116,24 +132,32 @@ function AppContent() {
 
   if (!isAuthenticated) {
     return (
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
+      <>
+        <div className="fixed top-4 right-4 z-50 flex items-center gap-2">
+          <LanguageSwitcher />
+          <ThemeToggle />
+        </div>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      </>
     )
   }
 
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Mobile Menu Button */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 bg-white z-50 flex items-center justify-between p-4 border-b">
-        <div className="flex items-center gap-2">
-          <Droplets className="text-blue-500" size={24} />
-          <span className="text-xl font-bold">FloodSense</span>
+      <div className="lg:hidden fixed top-0 left-0 right-0 bg-white z-50 flex items-center justify-between gap-2 px-3 py-3 border-b">
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          <Droplets className="text-blue-500 shrink-0" size={22} />
+          <span className="text-lg font-bold truncate hidden min-[380px]:inline">FloodSense</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 shrink-0">
+          <LanguageSwitcher />
+          <ThemeToggle />
           <Notifications />
-          <button onClick={toggleMobileMenu} className="p-2" data-hamburger="true">
+          <button onClick={toggleMobileMenu} className="p-1.5" data-hamburger="true">
             {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
         </div>
@@ -146,13 +170,17 @@ function AppContent() {
           isMobileMenuOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="p-4 border-b flex justify-between items-center">
+        <div className="p-4 border-b">
           <div className="flex items-center gap-2">
             <Droplets className="text-blue-500" size={24} />
             <span className="text-xl font-bold">FloodSense</span>
           </div>
-          <div className="hidden lg:block">
-            <Notifications />
+          <div className="flex items-center justify-between mt-3">
+            <LanguageSwitcher />
+            <div className="flex items-center gap-1">
+              <ThemeToggle />
+              <Notifications />
+            </div>
           </div>
         </div>
 
@@ -165,7 +193,7 @@ function AppContent() {
             onClick={() => setIsMobileMenuOpen(false)}
           >
             <Home size={20} />
-            <span>Dashboard</span>
+            <span>{t("nav_dashboard")}</span>
           </Link>
           <Link
             to="/map"
@@ -175,7 +203,7 @@ function AppContent() {
             onClick={() => setIsMobileMenuOpen(false)}
           >
             <Map size={20} />
-            <span>Flood Map</span>
+            <span>{t("nav_map")}</span>
           </Link>
           <Link
             to="/alerts"
@@ -185,7 +213,7 @@ function AppContent() {
             onClick={() => setIsMobileMenuOpen(false)}
           >
             <Bell size={20} />
-            <span>Alerts</span>
+            <span>{t("nav_alerts")}</span>
           </Link>
           <Link
             to="/safe-routes"
@@ -195,7 +223,7 @@ function AppContent() {
             onClick={() => setIsMobileMenuOpen(false)}
           >
             <RouteIcon size={20} />
-            <span>Safe Routes</span>
+            <span>{t("nav_routes")}</span>
           </Link>
           <Link
             to="/shelters"
@@ -205,7 +233,7 @@ function AppContent() {
             onClick={() => setIsMobileMenuOpen(false)}
           >
             <Building2 size={20} />
-            <span>Shelters</span>
+            <span>{t("nav_shelters")}</span>
           </Link>
           <Link
             to="/emergency-help"
@@ -217,7 +245,17 @@ function AppContent() {
             onClick={() => setIsMobileMenuOpen(false)}
           >
             <PhoneCall size={20} />
-            <span>Emergency Help</span>
+            <span>{t("nav_emergency")}</span>
+          </Link>
+          <Link
+            to="/weather"
+            className={`flex items-center gap-3 p-3 rounded-lg ${
+              location.pathname === "/weather" ? "bg-blue-50 text-blue-700" : "hover:bg-blue-50 hover:text-blue-700"
+            }`}
+            onClick={() => setIsMobileMenuOpen(false)}
+          >
+            <CloudSun size={20} />
+            <span>{t("nav_weather")}</span>
           </Link>
         </nav>
 
@@ -226,24 +264,25 @@ function AppContent() {
             <button
               ref={profileButtonRef}
               onClick={toggleProfileMenu}
-              className="flex w-full items-center justify-between gap-3 rounded-lg p-2 hover:bg-gray-100"
+              className="flex w-full items-center justify-between gap-2 min-w-0 rounded-lg p-2 hover:bg-gray-100"
               aria-haspopup="menu"
               aria-expanded={isProfileMenuOpen}
             >
-              <div className="flex items-center gap-3">
-                <div className="bg-gray-200 rounded-full p-2">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-gray-200">
                   <img
                     src={user?.avatar || "/placeholder.svg?height=40&width=40"}
                     alt={user?.name || "User"}
-                    className="w-8 h-8 rounded-full"
+                    className="h-full w-full object-cover"
                   />
                 </div>
-                <div className="text-left">
-                  <div className="font-medium">{user?.name || "Admin User"}</div>
-                  <div className="text-sm text-gray-500">{user?.email || "admin@floodwatch.com"}</div>
+                <div className="min-w-0 flex-1 text-left leading-tight">
+                  <div className="truncate font-medium" title={user?.name}>{user?.name || "User"}</div>
+                  <div className="mt-1 truncate text-xs text-gray-500" title={user?.email}>{user?.email || ""}</div>
+                  <div className="mt-1 truncate text-xs text-gray-500">{user?.role === "Admin" ? t("role_admin") : t("role_user")}</div>
                 </div>
               </div>
-              <ChevronDown size={18} className="text-gray-500" />
+              <ChevronDown size={16} className="shrink-0 text-gray-500" />
             </button>
 
             {isProfileMenuOpen && (
@@ -254,7 +293,7 @@ function AppContent() {
                   className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
                 >
                   <User size={16} />
-                  Update Data
+                  {t("nav_update_data")}
                 </Link>
                 <button
                   onClick={() => {
@@ -264,7 +303,7 @@ function AppContent() {
                   className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50"
                 >
                   <LogOut size={16} />
-                  Log out
+                  {t("nav_logout")}
                 </button>
               </div>
             )}
@@ -324,6 +363,14 @@ function AppContent() {
             }
           />
           <Route
+            path="/weather"
+            element={
+              <ProtectedRoute>
+                <WeatherForecast />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/profile"
             element={
               <ProtectedRoute>
@@ -331,7 +378,7 @@ function AppContent() {
               </ProtectedRoute>
             }
           />
-          <Route path="/login" element={<Login />} />
+          <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
@@ -341,11 +388,13 @@ function AppContent() {
 
 function App() {
   return (
-    <AppProvider>
-      <Router>
-        <AppContent />
-      </Router>
-    </AppProvider>
+    <LanguageProvider>
+      <AppProvider>
+        <Router>
+          <AppContent />
+        </Router>
+      </AppProvider>
+    </LanguageProvider>
   )
 }
 

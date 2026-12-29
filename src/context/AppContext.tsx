@@ -4,14 +4,16 @@ import React from "react"
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react"
 import { ShoppingBag, Droplet, Home } from "lucide-react"
 import {
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  type User as FirebaseUser,
-} from "firebase/auth"
+  authApi,
+  clearToken,
+  getToken,
+  alertRequestsApi,
+  notificationsApi,
+  setToken,
+  type ApiNotification,
+  type ApiUser,
+} from "../services/api"
 import { tamilNaduDistricts, floodProneAreas, generateMockAlerts } from "../services/mapService"
-import { getFirebaseAuth, getGoogleProvider } from "../firebase/client"
 
 // Define types for our data
 export interface Volunteer {
@@ -126,11 +128,12 @@ interface AppContextType {
   mapAlerts: MapAlert[]
   user: User | null
   isAuthenticated: boolean
+  isAdmin: boolean
   isLoading: boolean
   userLocation: { lat: number; lng: number } | null
   login: (email: string, password: string) => Promise<boolean>
+  signup: (email: string, password: string, name?: string, avatar?: string) => Promise<boolean>
   logout: () => void
-  loginWithGoogle: () => Promise<boolean>
   refreshData: () => Promise<void>
   addEmergencyCase: (emergencyCase: Omit<EmergencyCase, "id" | "timestamp">) => Promise<void>
   updateEmergencyCase: (id: string, updates: Partial<EmergencyCase>) => Promise<void>
@@ -139,13 +142,35 @@ interface AppContextType {
   assignTeam: (emergencyCaseId: string, teamId: string) => Promise<void>
   addAlert: (alert: Omit<Alert, "id" | "timestamp" | "read">) => void
   markAlertAsRead: (id: string) => void
+  markAllAlertsAsRead: () => void
+  deleteAlert: (id: string) => void
   clearAllAlerts: () => void
+  refreshNotifications: () => Promise<void>
+  submitAlertRequest: (alert: {
+    title: string
+    message: string
+    type?: string
+    location?: string
+    district?: string
+    severity?: string
+    coordinates?: [number, number]
+  }) => Promise<void>
+  approveAlertRequest: (id: string) => Promise<void>
+  rejectAlertRequest: (id: string) => Promise<void>
   sendEmergencyBroadcast: (message: string, district?: string) => Promise<void>
   getUserLocation: () => Promise<void>
-  refreshUserFromAuth: () => void
+  refreshUserFromAuth: () => Promise<void>
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined)
+
+const toAppUser = (u: ApiUser): User => ({
+  id: u.id,
+  name: u.name || u.email || "User",
+  email: u.email ?? "",
+  role: u.role || "User",
+  avatar: u.avatar || "/placeholder.svg?height=40&width=40",
+})
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [volunteers, setVolunteers] = useState<Volunteer[]>([])
@@ -164,37 +189,65 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const isLoading = authLoading || dataLoading
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null)
 
-  useEffect(() => {
-    const auth = getFirebaseAuth()
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser: FirebaseUser | null) => {
-      setAuthLoading(true)
+  const toNotification = (n: ApiNotification): Alert => ({
+    id: n.id,
+    title: n.title,
+    message: n.message,
+    type: n.type,
+    timestamp: n.timestamp,
+    read: n.read,
+    location: n.location || undefined,
+    district: n.district || undefined,
+    severity: n.severity ? (n.severity as Alert["severity"]) : undefined,
+    coordinates: n.coordinates,
+  })
 
-      if (!firebaseUser) {
+  const refreshNotifications = async (): Promise<void> => {
+    try {
+      const { notifications } = await notificationsApi.list()
+      setAlerts(notifications.map(toNotification))
+    } catch (err) {
+      console.error("Failed to load notifications:", err)
+    }
+  }
+
+  useEffect(() => {
+    ;(async () => {
+      if (!getToken()) {
         setUser(null)
         setIsAuthenticated(false)
         setAuthLoading(false)
         return
       }
-
-      setUser({
-        id: firebaseUser.uid,
-        name: firebaseUser.displayName ?? firebaseUser.email ?? "User",
-        email: firebaseUser.email ?? "",
-        role: "User",
-        avatar: firebaseUser.photoURL ?? "/placeholder.svg?height=40&width=40",
-      })
-      setIsAuthenticated(true)
-      setAuthLoading(false)
-    })
-
-    return () => unsubscribe()
+      try {
+        const { user } = await authApi.me()
+        setUser(toAppUser(user))
+        setIsAuthenticated(true)
+      } catch {
+        clearToken()
+        setUser(null)
+        setIsAuthenticated(false)
+      } finally {
+        setAuthLoading(false)
+      }
+    })()
   }, [])
 
   // Load mock data on mount
   useEffect(() => {
     loadMockData()
-    getUserLocation()
   }, [])
+
+  // Load backend notifications + location only once signed in (no geo prompt on the login page)
+  useEffect(() => {
+    if (!isAuthenticated) return
+    void refreshNotifications()
+    getUserLocation()
+    const interval = setInterval(() => {
+      void refreshNotifications()
+    }, 30000)
+    return () => clearInterval(interval)
+  }, [isAuthenticated])
 
   const getUserLocation = async () => {
     if (navigator.geolocation) {
@@ -206,16 +259,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           })
         },
         (error) => {
+          // No fake fallback location: routes must never start from a wrong city.
+          // The user can pick a start point on the map instead (see MapView).
           console.error("Error getting location:", error)
-          // Default to Chennai, Tamil Nadu
-          setUserLocation({ lat: 13.0827, lng: 80.2707 })
+          setUserLocation(null)
         },
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
       )
     } else {
       console.error("Geolocation is not supported by this browser.")
-      // Default to Chennai, Tamil Nadu
-      setUserLocation({ lat: 13.0827, lng: 80.2707 })
+      setUserLocation(null)
     }
   }
 
@@ -368,27 +421,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const generatedMapAlerts = generateMockAlerts()
     setMapAlerts(generatedMapAlerts)
 
-    // Generate notifications from map alerts
-    const notificationAlerts: Alert[] = generatedMapAlerts.map((alert, index) => ({
-      id: `A00${index + 1}`,
-      title: alert.type,
-      message: alert.description,
-      type:
-        alert.severity === "Critical"
-          ? "error"
-          : alert.severity === "High"
-            ? "warning"
-            : alert.severity === "Medium"
-              ? "warning"
-              : "info",
-      timestamp: new Date(Date.now() - 1000 * 60 * Number.parseInt(alert.time.split(" ")[0])).toISOString(),
-      read: index > 1, // First two are unread
-      location: alert.location,
-      district: alert.district,
-      severity: alert.severity,
-      coordinates: alert.coordinates,
-    }))
-    setAlerts(notificationAlerts)
 
     setDataLoading(false)
   }
@@ -399,36 +431,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const login = async (email: string, password: string): Promise<boolean> => {
     try {
-      const auth = getFirebaseAuth()
-      await signInWithEmailAndPassword(auth, email, password)
+      const { token, user } = await authApi.login(email, password)
+      setToken(token)
+      setUser(toAppUser(user))
+      setIsAuthenticated(true)
       return true
     } catch (err) {
-      console.error("Firebase login error:", err)
-      return false
+      console.error("Login error:", err)
+      throw err
     }
   }
 
-  const loginWithGoogle = async (): Promise<boolean> => {
+  const signup = async (email: string, password: string, name?: string, avatar?: string): Promise<boolean> => {
     try {
-      const auth = getFirebaseAuth()
-      const provider = getGoogleProvider()
-      await signInWithPopup(auth, provider)
+      const { token, user } = await authApi.register(email, password, name, avatar)
+      setToken(token)
+      setUser(toAppUser(user))
+      setIsAuthenticated(true)
       return true
     } catch (err) {
-      console.error("Firebase Google login error:", err)
-      return false
+      console.error("Signup error:", err)
+      throw err
     }
   }
 
   const logout = () => {
-    const auth = getFirebaseAuth()
-    void signOut(auth)
+    clearToken()
     setUser(null)
     setIsAuthenticated(false)
   }
 
   const addEmergencyCase = async (emergencyCase: Omit<EmergencyCase, "id" | "timestamp">) => {
-    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
@@ -448,33 +481,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       type: emergencyCase.priority === "High" ? "error" : emergencyCase.priority === "Medium" ? "warning" : "info",
     })
 
-    setDataLoading(false)
   }
 
   const updateEmergencyCase = async (id: string, updates: Partial<EmergencyCase>) => {
-    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
 
     setEmergencyCases((prev) => prev.map((ec) => (ec.id === id ? { ...ec, ...updates } : ec)))
 
-    setDataLoading(false)
   }
 
   const deleteEmergencyCase = async (id: string) => {
-    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
 
     setEmergencyCases((prev) => prev.filter((ec) => ec.id !== id))
 
-    setDataLoading(false)
   }
 
   const updateHelpRequest = async (id: string, status: HelpRequest["status"]) => {
-    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
@@ -491,11 +518,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       })
     }
 
-    setDataLoading(false)
   }
 
   const assignTeam = async (emergencyCaseId: string, teamId: string) => {
-    setDataLoading(true)
 
     // Simulate API delay
     await new Promise((resolve) => setTimeout(resolve, 500))
@@ -527,7 +552,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       })
     }
 
-    setDataLoading(false)
   }
 
   const addAlert = (alert: Omit<Alert, "id" | "timestamp" | "read">) => {
@@ -537,53 +561,105 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       timestamp: new Date().toISOString(),
       read: false,
     }
-
     setAlerts((prev) => [newAlert, ...prev])
+    notificationsApi
+      .create(alert)
+      .then(({ notifications }) => {
+        const saved = notifications[0]
+        if (saved) {
+          setAlerts((prev) => prev.map((a) => (a.id === newAlert.id ? toNotification(saved) : a)))
+        }
+      })
+      .catch((err) => console.error("Failed to save notification:", err))
   }
 
   const markAlertAsRead = (id: string) => {
     setAlerts((prev) => prev.map((alert) => (alert.id === id ? { ...alert, read: true } : alert)))
+    notificationsApi.markRead(id).catch((err) => console.error("Failed to mark notification read:", err))
+  }
+
+  const markAllAlertsAsRead = () => {
+    setAlerts((prev) => prev.map((alert) => ({ ...alert, read: true })))
+    notificationsApi.markAllRead().catch((err) => console.error("Failed to mark all read:", err))
+  }
+
+  const deleteAlert = (id: string) => {
+    setAlerts((prev) => prev.filter((alert) => alert.id !== id))
+    notificationsApi.remove(id).catch((err) => console.error("Failed to delete notification:", err))
   }
 
   const clearAllAlerts = () => {
     setAlerts([])
+    notificationsApi.clearAll().catch((err) => console.error("Failed to clear notifications:", err))
+  }
+
+  const submitAlertRequest = async (alert: {
+    title: string
+    message: string
+    type?: string
+    location?: string
+    district?: string
+    severity?: string
+    coordinates?: [number, number]
+  }): Promise<void> => {
+    await alertRequestsApi.submit(alert)
+    addAlert({
+      title: "Alert sent for verification",
+      message: `"${alert.title}" was sent to the admin. It will be broadcast to all users once verified.`,
+      type: "info",
+    })
+  }
+
+  const approveAlertRequest = async (id: string): Promise<void> => {
+    await alertRequestsApi.approve(id)
+    await refreshNotifications()
+  }
+
+  const rejectAlertRequest = async (id: string): Promise<void> => {
+    await alertRequestsApi.reject(id)
   }
 
   const sendEmergencyBroadcast = async (message: string, district?: string) => {
-    setDataLoading(true)
-
-    // Simulate API delay
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-
-    // In a real app, this would send the broadcast to all users
-    // For now, we'll just add an alert
-    addAlert({
-      title: "Emergency Broadcast Sent",
-      message: `Broadcast message${district ? ` to ${district}` : ""}: ${message}`,
+    if (user?.role === "Admin") {
+      try {
+        await notificationsApi.create({
+          title: "Emergency Broadcast",
+          message: district ? `${message} (${district})` : message,
+          type: "error",
+          district,
+          broadcast: true,
+        })
+        await refreshNotifications()
+      } catch (err) {
+        console.error("Broadcast error:", err)
+        addAlert({ title: "Emergency Broadcast", message, type: "error", district })
+      }
+      return
+    }
+    // Normal users: the alert goes to the admin for verification first
+    await submitAlertRequest({
+      title: "Emergency Alert",
+      message: district ? `${message} (${district})` : message,
       type: "error",
+      district,
     })
-
-    setDataLoading(false)
   }
 
-  const refreshUserFromAuth = () => {
-    const auth = getFirebaseAuth()
-    const firebaseUser = auth.currentUser
-
-    if (!firebaseUser) {
+  const refreshUserFromAuth = async (): Promise<void> => {
+    if (!getToken()) {
       setUser(null)
       setIsAuthenticated(false)
       return
     }
-
-    setUser({
-      id: firebaseUser.uid,
-      name: firebaseUser.displayName ?? firebaseUser.email ?? "User",
-      email: firebaseUser.email ?? "",
-      role: "User",
-      avatar: firebaseUser.photoURL ?? "/placeholder.svg?height=40&width=40",
-    })
-    setIsAuthenticated(true)
+    try {
+      const { user } = await authApi.me()
+      setUser(toAppUser(user))
+      setIsAuthenticated(true)
+    } catch {
+      clearToken()
+      setUser(null)
+      setIsAuthenticated(false)
+    }
   }
 
   return (
@@ -600,11 +676,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         mapAlerts,
         user,
         isAuthenticated,
+        isAdmin: user?.role === "Admin",
         isLoading,
         userLocation,
         login,
+        signup,
         logout,
-        loginWithGoogle,
         refreshData,
         addEmergencyCase,
         updateEmergencyCase,
@@ -613,7 +690,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         assignTeam,
         addAlert,
         markAlertAsRead,
+        markAllAlertsAsRead,
+        deleteAlert,
         clearAllAlerts,
+        refreshNotifications,
+        submitAlertRequest,
+        approveAlertRequest,
+        rejectAlertRequest,
         sendEmergencyBroadcast,
         getUserLocation,
         refreshUserFromAuth,

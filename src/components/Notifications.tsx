@@ -1,15 +1,20 @@
 "use client"
 import { useState, useEffect, useRef } from "react"
-import { Bell, X, Check, AlertTriangle, Info, CheckCircle, ChevronsUp, MapPin } from "lucide-react"
+import { Bell, X, Check, AlertTriangle, Info, CheckCircle, ChevronsUp, MapPin, Trash2 } from "lucide-react"
 import { useAppContext } from "../context/AppContext"
+import { useLanguage } from "../i18n/LanguageContext"
 import { useNavigate } from "react-router-dom"
+import { createPortal } from "react-dom"
 
 export default function Notifications() {
-  const { alerts, markAlertAsRead, clearAllAlerts } = useAppContext()
+  const { alerts, markAlertAsRead, markAllAlertsAsRead, deleteAlert, clearAllAlerts } = useAppContext()
+  const { t } = useLanguage()
   const [isOpen, setIsOpen] = useState(false)
   const [isExpanded, setIsExpanded] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
+  const seenIdsRef = useRef<Set<string> | null>(null)
+  const [toast, setToast] = useState<(typeof alerts)[number] | null>(null)
   const navigate = useNavigate()
 
   const unreadCount = alerts.filter((alert) => !alert.read).length
@@ -32,23 +37,28 @@ export default function Notifications() {
     }
   }, [])
 
+  // Toast + optional desktop notification only for genuinely NEW alerts (not on first load)
   useEffect(() => {
-    if (isOpen && window.__setIsMobileMenuOpen) {
-      window.__setIsMobileMenuOpen(false)
-    }
-  }, [isOpen])
-
-  useEffect(() => {
-    if (unreadCount > 0) {
-      try {
-        const audio = new Audio("/notification-sound.mp3")
-        audio.volume = 0.5
-        audio.play().catch((e) => console.log("Audio play failed:", e))
-      } catch (error) {
-        console.log("Audio error:", error)
+    const ids = new Set(alerts.map((a) => a.id))
+    if (seenIdsRef.current) {
+      const fresh = alerts.find((a) => !seenIdsRef.current!.has(a.id))
+      if (fresh && buttonRef.current?.getClientRects().length) {
+        setToast(fresh)
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+          try {
+            new Notification(fresh.title, { body: fresh.message })
+          } catch (e) { console.error("Desktop notification failed:", e) }
+        }
       }
     }
-  }, [unreadCount])
+    seenIdsRef.current = ids
+  }, [alerts])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 8000)
+    return () => clearTimeout(t)
+  }, [toast])
 
   const getAlertIcon = (type: string) => {
     switch (type) {
@@ -79,11 +89,11 @@ export default function Notifications() {
     return `${diffDays} day${diffDays === 1 ? "" : "s"} ago`
   }
 
-  const handleNavigateToAlert = (alert: any) => {
+  const handleNavigateToAlert = (alert: (typeof alerts)[number]) => {
+    markAlertAsRead(alert.id)
+    setIsOpen(false)
+    setToast(null)
     if (alert.coordinates) {
-      navigate("/map")
-      setIsOpen(false)
-      markAlertAsRead(alert.id)
       localStorage.setItem(
         "mapNavigationTarget",
         JSON.stringify({
@@ -93,6 +103,7 @@ export default function Notifications() {
           message: alert.message,
         }),
       )
+      navigate("/map")
     }
   }
 
@@ -113,20 +124,23 @@ export default function Notifications() {
         )}
       </button>
 
-      {isOpen && (
+      {isOpen && createPortal(
         <div
           ref={dropdownRef}
           id="notifications-dropdown"
-          className="absolute mt-2 bg-white rounded-lg shadow-lg z-50 right-0 lg:right-0 lg:left-14 overflow-hidden"
+          className="fixed bg-white rounded-lg shadow-lg overflow-hidden"
           style={{
-            width: "320px",
-            maxHeight: isExpanded ? "80vh" : "600px",
+            width: "min(360px, calc(100vw - 2rem))",
+            right: "1rem",
+            top: "5rem",
+            zIndex: 10000,
+            maxHeight: isExpanded ? "calc(100dvh - 6rem)" : "min(600px, calc(100dvh - 6rem))",
             display: "flex",
             flexDirection: "column",
           }}
         >
-          <div className="flex justify-between items-center p-4 border-b sticky top-0 bg-white z-10">
-            <h3 className="font-medium">Notifications</h3>
+          <div className="flex flex-wrap justify-between items-center gap-3 p-4 border-b sticky top-0 bg-white z-10">
+            <h3 className="font-medium">{t("notif_title")}</h3>
             <div className="flex gap-2">
               <button
                 onClick={() => setIsExpanded(!isExpanded)}
@@ -139,11 +153,18 @@ export default function Notifications() {
                 />
               </button>
               <button
+                onClick={() => markAllAlertsAsRead()}
+                className="text-sm text-gray-500 hover:text-gray-700"
+                disabled={alerts.every((a) => a.read)}
+              >
+                {t("notif_mark_all")}
+              </button>
+              <button
                 onClick={() => clearAllAlerts()}
                 className="text-sm text-gray-500 hover:text-gray-700"
                 disabled={alerts.length === 0}
               >
-                Clear All
+                {t("notif_clear_all")}
               </button>
               <button onClick={() => setIsOpen(false)}>
                 <X size={16} />
@@ -153,24 +174,33 @@ export default function Notifications() {
 
           <div className="overflow-y-auto flex-1">
             {alerts.length === 0 ? (
-              <div className="p-4 text-center text-gray-500">No notifications</div>
+              <div className="p-4 text-center text-gray-500">{t("notif_none")}</div>
             ) : (
               alerts.map((alert) => (
                 <div key={alert.id} className={`p-4 border-b hover:bg-gray-50 ${!alert.read ? "bg-blue-50" : ""}`}>
                   <div className="flex gap-3">
                     <div className="flex-shrink-0 mt-1">{getAlertIcon(alert.type)}</div>
-                    <div className="flex-grow">
+                    <div className="flex-grow min-w-0 break-words">
                       <div className="flex justify-between items-start">
                         <h4 className="font-medium">{alert.title}</h4>
-                        {!alert.read && (
+                        <div className="flex gap-2 shrink-0">
+                          {!alert.read && (
+                            <button
+                              onClick={() => markAlertAsRead(alert.id)}
+                              className="text-blue-500 hover:text-blue-700"
+                              aria-label="Mark as read"
+                            >
+                              <Check size={16} />
+                            </button>
+                          )}
                           <button
-                            onClick={() => markAlertAsRead(alert.id)}
-                            className="text-blue-500 hover:text-blue-700"
-                            aria-label="Mark as read"
+                            onClick={() => deleteAlert(alert.id)}
+                            className="text-gray-400 hover:text-red-600"
+                            aria-label="Delete notification"
                           >
-                            <Check size={16} />
+                            <Trash2 size={16} />
                           </button>
-                        )}
+                        </div>
                       </div>
                       <p className="text-sm text-gray-600 mt-1">{alert.message}</p>
                       <div className="flex justify-between items-center mt-2">
@@ -191,7 +221,54 @@ export default function Notifications() {
               ))
             )}
           </div>
-        </div>
+          <div className="p-3 border-t">
+            <button
+              onClick={() => {
+                navigate("/alerts")
+                setIsOpen(false)
+              }}
+              className="w-full text-sm text-blue-600 hover:text-blue-800"
+            >
+              {t("notif_view_all")}
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {toast && createPortal(
+        <div className="fixed rounded-lg border bg-white p-4 shadow-xl"
+          style={{ bottom: "1rem", right: "1rem", width: "min(360px, calc(100vw - 2rem))", zIndex: 10001, boxSizing: "border-box" }}>
+          <div className="flex items-start gap-3">
+            <div className="flex-shrink-0 mt-1">{getAlertIcon(toast.type)}</div>
+            <div className="flex-grow min-w-0 break-words">
+              <h4 className="text-sm font-medium">{toast.title}</h4>
+              <p className="mt-1 text-sm text-gray-600">{toast.message}</p>
+              <div className="mt-2 flex flex-wrap gap-3">
+                <button
+                  onClick={() => handleNavigateToAlert(toast)}
+                  className="text-xs text-blue-600 hover:text-blue-800"
+                >
+                  {t("common_view")}
+                </button>
+                {typeof Notification !== "undefined" && Notification.permission === "default" && (
+                  <button
+                    onClick={() => {
+                      void Notification.requestPermission()
+                    }}
+                    className="text-xs text-gray-500 hover:text-gray-700"
+                  >
+                    {t("notif_enable_desktop")}
+                  </button>
+                )}
+              </div>
+            </div>
+            <button className="shrink-0 p-1" onClick={() => setToast(null)} aria-label="Dismiss notification">
+              <X size={16} />
+            </button>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   )

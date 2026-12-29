@@ -77,7 +77,7 @@ export function calculateRoute(map: L.Map, start: [number, number], end: [number
   // Create custom line style based on route color
   const createPlan = () =>
     L.Routing.plan([L.latLng(start), L.latLng(end)], {
-      createMarker: (i, waypoint, n) => {
+      createMarker: (i, waypoint) => {
         const marker = L.marker(waypoint.latLng, {
           draggable: true,
           icon: L.icon({
@@ -105,6 +105,8 @@ export function calculateRoute(map: L.Map, start: [number, number], end: [number
         { color: "white", opacity: 0.3, weight: 2 },
       ],
       addWaypoints: false,
+      extendToWaypoints: false,
+      missingRouteTolerance: 0,
     },
     router: L.Routing.osrmv1({
       serviceUrl: "https://router.project-osrm.org/route/v1",
@@ -119,6 +121,8 @@ export function calculateRoute(map: L.Map, start: [number, number], end: [number
         { color: "white", opacity: 0.8, weight: 6 },
         { color: "blue", opacity: 0.5, weight: 2 },
       ],
+      extendToWaypoints: false,
+      missingRouteTolerance: 0,
     },
   }).addTo(map)
 
@@ -144,7 +148,8 @@ export function getRoute(start: [number, number], end: [number, number]): [numbe
 }
 
 // Get flood risk level for a location (simplified for demo)
-export function getFloodRiskLevel(position: [number, number]): "Low" | "Medium" | "High" {
+export function getFloodRiskLevel(_position: [number, number]): "Low" | "Medium" | "High" {
+  void _position
   // In a real app, this would call an API or use stored data
   // For demo, we'll use a simple random function
   const random = Math.random()
@@ -256,22 +261,21 @@ export const floodProneAreas = [
 
 // Generate mock alerts based on flood-prone areas
 export function generateMockAlerts() {
+  // Deterministic fallback used only if the live flood API is unavailable:
+  // every High/Critical flood-prone area, typed by its recorded risk level.
   return floodProneAreas
-    .filter(() => Math.random() > 0.5)
+    .filter((area) => area.riskLevel === "High" || area.riskLevel === "Critical")
     .map((area, index) => {
-      const timeAgo = Math.floor(Math.random() * 60) + 5
-      const alertTypes = ["Flash Flood Warning", "Water Level Rising", "Heavy Rainfall Alert", "Dam Release Warning"]
-      const alertType = alertTypes[Math.floor(Math.random() * alertTypes.length)]
-
+      const alertType = area.riskLevel === "Critical" ? "Flash Flood Warning" : "Heavy Rainfall Alert"
       return {
         id: `alert-${index}`,
         type: alertType,
         location: area.name,
         district: area.district,
         severity: area.riskLevel as "Low" | "Medium" | "High" | "Critical",
-        time: `${timeAgo} mins ago`,
+        time: "fallback data",
         coordinates: area.coordinates as [number, number],
-        description: `${alertType} issued for ${area.name} in ${area.district} district. Take necessary precautions.`,
+        description: `${alertType} for ${area.name} in ${area.district} district (${area.riskLevel} risk). Take necessary precautions.`,
       }
     })
 }

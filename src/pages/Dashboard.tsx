@@ -1,20 +1,33 @@
 "use client"
 
-import React from "react"
 import { useState, useEffect, type FormEvent } from "react"
 import { Droplets, RefreshCw, AlertTriangle, ArrowUp, ArrowDown, MapPin } from "lucide-react"
 import { useAppContext } from "../context/AppContext"
 import { fetchWeatherData, getWeatherIconUrl, type WeatherData, getCurrentLocation } from "../services/weatherService"
+import { fetchDynamicFloods } from "../services/dynamicData"
 import LoadingSpinner from "../components/LoadingSpinner"
+import { useLanguage } from "../i18n/LanguageContext"
 import axios from "axios"
 
+interface MlPrediction {
+  currentLevel: number
+  predicted12h: number
+  predicted24h: number
+  range: { low: number; high: number }
+  riskLevel: string
+  recommendation: string
+  model: { trained: boolean; rows: number }
+}
+
 export default function Dashboard() {
+  const { t } = useLanguage()
   const { isLoading, refreshData, sendEmergencyBroadcast, user } = useAppContext()
   const [selectedLocation, setSelectedLocation] = useState("All Locations")
   const [selectedSeverity, setSelectedSeverity] = useState("All Severity Levels")
   const [refreshing, setRefreshing] = useState(false)
   const [weather, setWeather] = useState<WeatherData | null>(null)
   const [weatherLoading, setWeatherLoading] = useState(true)
+  const [ml, setMl] = useState<MlPrediction | null>(null)
   const [showBroadcastModal, setShowBroadcastModal] = useState(false)
   const [broadcastMessage, setBroadcastMessage] = useState("")
   const [sendingBroadcast, setSendingBroadcast] = useState(false)
@@ -32,27 +45,6 @@ export default function Dashboard() {
     openShelters: { count: 15, change: "+3" },
   }
 
-  // Corrected: Single water level data generation
-  const threshold = 3.5
-  const waterLevelData = Array.from({ length: 8 }, (_, i) => {
-    const currentLevel = +(Math.random() * 2 + 1).toFixed(2) // 1 to 3
-    const predictedLevel = +(currentLevel + (Math.random() * 1 + 0.5)).toFixed(2) // always greater than current
-
-    if (predictedLevel > threshold) {
-      console.warn(`⚠️ Flood risk at ${i * 3}:00 — predicted: ${predictedLevel}m`)
-    }
-
-    return {
-      time: `${String(i * 3).padStart(2, "0")}:00`,
-      currentLevel,
-      predictedLevel,
-    }
-  })
-
-  // Use the single waterLevelData for floodLevels
-  const lastEntry = waterLevelData[waterLevelData.length - 1]
-  const predictedPeak = Math.max(...waterLevelData.map((entry) => entry.predictedLevel))
-  const timeToPeak = waterLevelData.find((entry) => entry.predictedLevel === predictedPeak)?.time ?? "Unknown"
 
   const [floodLevels, setFloodLevels] = useState({
     current: 0,
@@ -66,14 +58,19 @@ export default function Dashboard() {
         const response = await axios.get("https://api.thingspeak.com/channels/2901817/feeds.json?results=10")
         const feeds = response.data.feeds
         const latestFeed = feeds[feeds.length - 1]
-        const level = Math.max(0, parseFloat(latestFeed.field1)) // Ensure non-negative
+        const latestTime = new Date(latestFeed.created_at).getTime()
+        if (Date.now() - latestTime > 2 * 60 * 60 * 1000) {
+          throw new Error("ThingSpeak sensor feed is stale")
+        }
+        const rawLevel = Math.max(0, parseFloat(latestFeed.field1))
+        const level = rawLevel > 10 ? rawLevel / 100 : rawLevel // sensor reports cm when > 10, dashboard works in meters
   
         interface Feed {
           field1: string
         }
 
         const recentLevels: number[] = (response.data.feeds as Feed[])
-          .map(feed => parseFloat(feed.field1))
+          .map(feed => { const v = parseFloat(feed.field1); return v > 10 ? v / 100 : v })
           .filter(val => !isNaN(val) && val >= 0) // filter valid positive levels only
   
         let predictedLevel = level
@@ -131,7 +128,23 @@ export default function Dashboard() {
           timeToPeak,
         })
       } catch (error) {
-        console.error("Error fetching ThingSpeak data:", error)
+        console.error("Water sensor unavailable, estimating from live rainfall:", error)
+        try {
+          const data = await fetchDynamicFloods()
+          const chennai = data.areas.find((a) => a.name === "Chennai Central") || data.areas[0]
+          if (chennai) {
+            setFloodLevels({
+              current: chennai.estimatedWaterLevel,
+              predicted: chennai.predictedWaterLevel,
+              timeToPeak:
+                chennai.predictedWaterLevel > chennai.estimatedWaterLevel
+                  ? "Rising (rainfall estimate)"
+                  : "Stable (rainfall estimate)",
+            })
+          }
+        } catch (fallbackError) {
+          console.error("Rainfall estimate unavailable:", fallbackError)
+        }
       }
     }
   
@@ -143,6 +156,20 @@ export default function Dashboard() {
 
   useEffect(() => {
     loadWeatherData()
+  }, [])
+
+  useEffect(() => {
+    const loadMl = async () => {
+      try {
+        const res = await fetch("/api/ml/flood-prediction")
+        if (res.ok) setMl((await res.json()) as MlPrediction)
+      } catch (e) {
+        console.error("ML flood prediction unavailable:", e)
+      }
+    }
+    void loadMl()
+    const interval = setInterval(() => void loadMl(), 5 * 60 * 1000)
+    return () => clearInterval(interval)
   }, [])
 
   const loadWeatherData = async () => {
@@ -190,7 +217,7 @@ export default function Dashboard() {
   return (
     <div className="p-4 md:p-6">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6">
-        <h1 className="text-xl md:text-2xl font-bold mb-4 md:mb-0">Welcome, {user?.name || "User"}!</h1>
+        <h1 className="text-xl md:text-2xl font-bold mb-4 md:mb-0 min-w-0 break-words">Welcome, {user?.name || "User"}!</h1>
         <div className="flex flex-wrap gap-2 md:gap-4 w-full md:w-auto">
           <button
             onClick={handleRefresh}
@@ -254,7 +281,7 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Weather Card */}
         <div className="bg-white p-4 md:p-6 rounded-xl shadow-sm">
-          <h3 className="text-lg font-medium mb-4">Current Weather</h3>
+          <h3 className="text-lg font-medium mb-4">{t("dash_current_weather")}</h3>
           {weatherLoading ? (
             <LoadingSpinner size="sm" type="pulse" />
           ) : weather ? (
@@ -273,20 +300,35 @@ export default function Dashboard() {
               <div className="space-y-2 w-full">
                 <div className="flex items-center gap-2">
                   <Droplets size={20} className="text-blue-500" />
-                  <span>Humidity: {weather.humidity}%</span>
+                  <span>{t("dash_humidity")}: {weather.humidity}%</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Droplets size={20} className="text-blue-500" />
-                  <span>Rainfall: {weather.rainfall}mm</span>
+                  <span>
+                    {t("dash_rainfall_today")}: {weather.rainfallToday ?? weather.rainfall}mm
+                    {weather.rainfall ? ` (current ${weather.rainfall}mm)` : ""}
+                  </span>
                 </div>
+                {weather.precipitationProbability !== undefined && (
+                  <div className="flex items-center gap-2">
+                    <Droplets size={20} className="text-blue-500" />
+                    <span>{t("dash_rain_chance")}: {weather.precipitationProbability}%</span>
+                  </div>
+                )}
+                {weather.windSpeed !== undefined && (
+                  <div className="flex items-center gap-2">
+                    <Droplets size={20} className="text-blue-500" />
+                    <span>{t("dash_wind")}: {weather.windSpeed} km/h</span>
+                  </div>
+                )}
                 <div className="flex items-center gap-2">
                   <MapPin size={20} className="text-blue-500" />
-                  <span>Location: {weather.location}</span>
+                  <span>{t("dash_location")}: {weather.location}</span>
                 </div>
               </div>
             </div>
           ) : (
-            <div className="text-gray-500">Weather data unavailable</div>
+            <div className="text-gray-500">{t("dash_weather_unavailable")}</div>
           )}
         </div>
 
@@ -302,7 +344,7 @@ export default function Dashboard() {
                 }`}
               >
                 {data.change.startsWith("+") ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
-                <span>{data.change.substring(1)} from yesterday</span>
+                <span>{data.change.substring(1)} {t("dash_from_yesterday")}</span>
               </div>
             </div>
           ))}
@@ -314,7 +356,7 @@ export default function Dashboard() {
         <div className="thingSpeak-graph-wrapper" style={{ paddingTop: "20px", paddingBottom: "20px" }}>
           <div className="thingSpeak-graph" style={{ height: "100%", width: "100%" }}>
             <iframe
-              src="https://thingspeak.com/channels/3262721/charts/1?bgcolor=%23ffffff&color=%230072bd&dynamic=true&type=line&update=15&width=2000&height=310"
+              src="https://thingspeak.com/channels/2901817/charts/1?bgcolor=%23ffffff&color=%230072bd&dynamic=true&type=line&update=15&width=2000&height=310"
               style={{
                 width: "100%",
                 height: "100%",
@@ -329,26 +371,26 @@ export default function Dashboard() {
 
         {/* Dynamic Flood Prediction Levels */}
         <div className="bg-white p-4 md:p-6 rounded-xl shadow-sm">
-          <h3 className="text-lg font-medium mb-4">Flood Level Predictions</h3>
+          <h3 className="text-lg font-medium mb-4">{t("dash_flood_predictions")}</h3>
           <div className="space-y-4">
             <div>
-              <div className="text-gray-500 mb-1">Current Level</div>
+              <div className="text-gray-500 mb-1">{t("dash_current_level")}</div>
               <div
                 className="h-3 md:h-4 bg-green-500 rounded-full"
-                style={{ width: `${(floodLevels.current / 800) * 100}%` }}
+                style={{ width: `${(Math.min(5, floodLevels.current) / 5) * 100}%` }}
               ></div>
               <div className="mt-1 font-medium">{floodLevels.current}m</div>
             </div>
             <div>
-              <div className="text-gray-500 mb-1">Predicted Peak</div>
+              <div className="text-gray-500 mb-1">{t("dash_predicted_peak")}</div>
               <div
                 className="h-3 md:h-4 bg-red-500 rounded-full"
-                style={{ width: `${(floodLevels.predicted / 800) * 100}%` }}
+                style={{ width: `${(Math.min(5, floodLevels.predicted) / 5) * 100}%` }}
               ></div>
               <div className="mt-1 font-medium">{floodLevels.predicted}m</div>
             </div>
             <div className="pt-4 border-t">
-  <div className="text-gray-500">Time to Peak</div>
+  <div className="text-gray-500">{t("dash_time_to_peak")}</div>
   <div
     className="text-xl font-bold mt-1"
     style={{
@@ -364,6 +406,33 @@ export default function Dashboard() {
   </div>
 </div>
 
+            {ml && (
+              <div className="pt-4 border-t">
+                <div className="font-medium">{t("dash_ai_prediction")}</div>
+                <div className="text-sm mt-1">
+                  {t("dash_next_12h")}: <b>{ml.predicted12h}m</b> · {t("dash_next_24h")}: <b>{ml.predicted24h}m</b>{" "}
+                  <span
+                    className={`px-2 py-1 rounded-full text-xs ${
+                      ml.riskLevel === "Critical"
+                        ? "bg-red-100 text-red-700"
+                        : ml.riskLevel === "High"
+                          ? "bg-orange-100 text-orange-700"
+                          : ml.riskLevel === "Medium"
+                            ? "bg-yellow-100 text-yellow-700"
+                            : "bg-green-100 text-green-700"
+                    }`}
+                  >
+                    {ml.riskLevel}
+                  </span>
+                </div>
+                <div className="text-xs text-gray-500 mt-1">
+                  {t("dash_expected_range")}: {ml.range.low}–{ml.range.high}m ·{" "}
+                  {ml.model.trained ? `${t("dash_model_trained")} (${ml.model.rows})` : t("dash_model_fallback")}
+                </div>
+                <p className="text-sm mt-2">{ml.recommendation}</p>
+              </div>
+            )}
+
 
           </div>
         </div>
@@ -373,15 +442,15 @@ export default function Dashboard() {
       {showBroadcastModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg p-6 w-full max-w-md">
-            <h3 className="text-xl font-semibold mb-4">Send Emergency Broadcast</h3>
+            <h3 className="text-xl font-semibold mb-4">{t("dash_broadcast_title")}</h3>
             <form onSubmit={handleSendBroadcast}>
               <div className="mb-4">
-                <label className="block text-sm font-medium text-gray-700 mb-2">Broadcast Message</label>
+                <label className="block text-sm font-medium text-gray-700 mb-2">{t("dash_broadcast_message")}</label>
                 <textarea
                   className="w-full p-2 border rounded-lg h-32"
                   value={broadcastMessage}
                   onChange={(e) => setBroadcastMessage(e.target.value)}
-                  placeholder="Enter emergency broadcast message..."
+                  placeholder={t("dash_broadcast_ph")}
                   required
                 />
               </div>
@@ -391,7 +460,7 @@ export default function Dashboard() {
                   onClick={() => setShowBroadcastModal(false)}
                   className="px-4 py-2 border rounded-lg"
                 >
-                  Cancel
+                  {t("alerts_cancel")}
                 </button>
                 <button
                   type="submit"
@@ -404,7 +473,7 @@ export default function Dashboard() {
                       <span>Sending...</span>
                     </>
                   ) : (
-                    <span>Send Broadcast</span>
+                    <span>{t("dash_send_broadcast")}</span>
                   )}
                 </button>
               </div>

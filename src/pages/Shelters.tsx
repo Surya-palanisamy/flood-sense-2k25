@@ -1,13 +1,22 @@
 "use client"
 
-import React from "react"
 import { useState } from "react"
 import { Building2, Search, Phone, MessageSquare, RefreshCw } from "lucide-react"
 import { useAppContext } from "../context/AppContext"
+import { useLanguage } from "../i18n/LanguageContext"
 import LoadingSpinner from "../components/LoadingSpinner"
 
 export default function Shelters() {
-  const { shelters, coordinators, resources, refreshData, isLoading } = useAppContext()
+  const { shelters, coordinators, resources, refreshData, isLoading, user } = useAppContext()
+  const { t } = useLanguage()
+  const statusLabel = (s: string) =>
+    s === "Available" ? t("sh_status_available") : s === "Near Full" ? t("sh_status_near_full") : s === "Full" ? t("sh_status_full") : s
+  const resourceStatusLabel = (s: string) =>
+    s === "Adequate" ? t("res_adequate") : s === "Low" ? t("res_low") : s === "Critical" ? t("res_critical") : s
+  const resourceNameLabel = (n: string) =>
+    n === "Food Supplies" ? t("res_food") : n === "Water Resources" ? t("res_water") : n === "Medical Supplies" ? t("res_medical") : n === "Basic Amenities" ? t("res_amenities") : n
+  const coordinatorRoleLabel = (r: string) =>
+    r === "Lead Coordinator" ? t("role_lead") : r === "Assistant Coordinator" ? t("role_assistant") : r === "Resource Manager" ? t("role_manager") : r
   const [searchQuery, setSearchQuery] = useState("")
   const [refreshing, setRefreshing] = useState(false)
 
@@ -26,7 +35,7 @@ export default function Shelters() {
 
   // Calculate shelter stats
   const totalCapacity = shelters.reduce((total, shelter) => {
-    const [current, max] = shelter.capacity.split("/").map(Number)
+    const [, max] = shelter.capacity.split("/").map(Number)
     return total + (max || 0)
   }, 0)
 
@@ -39,22 +48,22 @@ export default function Shelters() {
 
   const shelterStats = [
     {
-      title: "Total Active Shelters",
+      title: t("sh_total_active_shelters"),
       value: shelters.length.toString(),
       icon: <Building2 className="text-blue-500" size={24} />,
     },
     {
-      title: "Total Capacity",
+      title: t("sh_total_capacity"),
       value: totalCapacity.toLocaleString(),
       icon: <Building2 className="text-blue-500" size={24} />,
     },
     {
-      title: "Current Occupancy",
+      title: t("sh_current_occupancy"),
       value: currentOccupancy.toLocaleString(),
       icon: <Building2 className="text-blue-500" size={24} />,
     },
     {
-      title: "Available Spaces",
+      title: t("sh_available_spaces"),
       value: availableSpaces.toLocaleString(),
       icon: <Building2 className="text-blue-500" size={24} />,
     },
@@ -67,7 +76,7 @@ export default function Shelters() {
   return (
     <div className="p-4 md:p-6">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6">
-        <h1 className="text-2xl font-bold mb-4 md:mb-0">Relief Connect</h1>
+        <h1 className="text-2xl font-bold mb-4 md:mb-0">{t("nav_shelters")}</h1>
         <div className="flex items-center gap-4">
           <button
             onClick={handleRefresh}
@@ -78,9 +87,9 @@ export default function Shelters() {
           </button>
           <div className="flex items-center gap-2">
             <div className="bg-gray-200 rounded-full p-2">
-              <img src="/admin.png" alt="John Doe" className="w-8 h-8 rounded-full" />
+              <img src={user?.avatar || "/placeholder.svg"} alt={user?.name || ""} className="w-8 h-8 rounded-full" />
             </div>
-            <span className="font-medium">Admin</span>
+            <span className="font-medium">{user?.name || t("role_user")}</span>
           </div>
         </div>
       </div>
@@ -103,11 +112,11 @@ export default function Shelters() {
       {/* Active Shelters */}
       <div className="mb-8">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4">
-          <h2 className="text-xl font-semibold">Active Shelters</h2>
+          <h2 className="text-xl font-semibold">{t("sh_active_shelters")}</h2>
           <div className="relative w-full md:w-64 mt-2 md:mt-0">
             <input
               type="text"
-              placeholder="Search shelters..."
+              placeholder={t("sh_search_shelters")}
               className="w-full pl-10 pr-4 py-2 border rounded-lg"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -121,25 +130,25 @@ export default function Shelters() {
             <thead className="bg-gray-50">
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Shelter Name
+                  {t("sh_shelter_name")}
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Location
+                  {t("dash_location")}
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Capacity
+                  {t("sh_capacity")}
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
+                  {t("alerts_status")}
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Resources
+                  {t("sh_resources_col")}
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Contact
+                  {t("sh_contact")}
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Actions
+                  {t("alerts_col_actions")}
                 </th>
               </tr>
             </thead>
@@ -161,7 +170,7 @@ export default function Shelters() {
                             : "bg-red-100 text-red-600"
                       }`}
                     >
-                      {shelter.status}
+                      {statusLabel(shelter.status)}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
@@ -174,12 +183,12 @@ export default function Shelters() {
                             : "bg-red-100 text-red-600"
                       }`}
                     >
-                      {shelter.resources}
+                      {resourceStatusLabel(shelter.resources)}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">{shelter.contact}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <button className="text-blue-500 hover:text-blue-700">Manage</button>
+                    <button className="text-blue-500 hover:text-blue-700">{t("sh_manage")}</button>
                   </td>
                 </tr>
               ))}
@@ -190,14 +199,14 @@ export default function Shelters() {
 
       {/* Resource Management */}
       <div className="mb-8">
-        <h2 className="text-xl font-semibold mb-4">Resource Management</h2>
+        <h2 className="text-xl font-semibold mb-4">{t("sh_resource_management")}</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {resources.map((resource, index) => (
             <div key={index} className="bg-white rounded-xl p-6 shadow-sm border">
               <div className="flex items-center gap-3 mb-4">
                 {resource.icon}
                 <div>
-                  <h3 className="font-medium">{resource.name}</h3>
+                  <h3 className="font-medium">{resourceNameLabel(resource.name)}</h3>
                   <span className="text-gray-500">{resource.percentage}%</span>
                 </div>
               </div>
@@ -214,7 +223,7 @@ export default function Shelters() {
                 ></div>
               </div>
               <button className="w-full border border-blue-500 text-blue-500 py-2 rounded-lg hover:bg-blue-50">
-                Assign More
+                {t("sh_assign_more")}
               </button>
             </div>
           ))}
@@ -223,7 +232,7 @@ export default function Shelters() {
 
       {/* Shelter Coordinators */}
       <div>
-        <h2 className="text-xl font-semibold mb-4">Shelter Coordinators</h2>
+        <h2 className="text-xl font-semibold mb-4">{t("sh_coordinators")}</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {coordinators.map((coordinator, index) => (
             <div key={index} className="bg-white rounded-xl p-6 shadow-sm border">
@@ -235,18 +244,18 @@ export default function Shelters() {
                 />
                 <div>
                   <h3 className="font-medium">{coordinator.name}</h3>
-                  <p className="text-gray-500 text-sm">{coordinator.role}</p>
+                  <p className="text-gray-500 text-sm">{coordinatorRoleLabel(coordinator.role)}</p>
                 </div>
               </div>
               <p className="text-sm text-gray-600 mb-4">{coordinator.shelter}</p>
               <div className="grid grid-cols-2 gap-3">
                 <button className="flex items-center justify-center gap-2 bg-blue-500 text-white py-2 rounded-lg hover:bg-blue-600">
                   <Phone size={16} />
-                  Call
+                  {t("common_call")}
                 </button>
                 <button className="flex items-center justify-center gap-2 border border-blue-500 text-blue-500 py-2 rounded-lg hover:bg-blue-50">
                   <MessageSquare size={16} />
-                  Message
+                  {t("common_message_btn")}
                 </button>
               </div>
             </div>

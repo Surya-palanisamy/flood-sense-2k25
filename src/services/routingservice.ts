@@ -53,8 +53,9 @@ export interface RouteInstructions {
 export async function getRoute(
   start: Coordinates,
   end: Coordinates,
-  avoidAreas: [number, number][][],
+  _avoidAreas: [number, number][][],
 ): Promise<RouteInstructions | null> {
+  void _avoidAreas
   try {
     // OSRM API endpoint
     const baseUrl = "https://router.project-osrm.org/route/v1/driving/"
@@ -325,8 +326,8 @@ function doLineSegmentsIntersect(
 function distanceToLineSegment(
   x1: number,
   y1: number,
-  x2: number,
-  y2: number,
+  _x2: number,
+  _y2: number,
   x3: number,
   y3: number,
   x4: number,

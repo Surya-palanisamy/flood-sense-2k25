@@ -18,6 +18,8 @@ import {
   Search,
 } from "lucide-react"
 import { useAppContext } from "../context/AppContext"
+import { useLanguage } from "../i18n/LanguageContext"
+import { planSafeRoute } from "../services/dynamicData"
 import LoadingSpinner from "../components/LoadingSpinner"
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, useMap } from "react-leaflet"
 import "leaflet/dist/leaflet.css"
@@ -145,10 +147,10 @@ const tamilNaduDistricts = [
 
 export default function SafeRoutes() {
   const { refreshData, sendEmergencyBroadcast, isLoading, userLocation, addAlert } = useAppContext()
-  const [selectedView, setSelectedView] = useState("Traffic")
+  const { t } = useLanguage()
   const [notificationMessage, setNotificationMessage] = useState("")
-  const [notificationPriority, setNotificationPriority] = useState("High")
-  const [notificationRecipients, setNotificationRecipients] = useState("All Recipients")
+  const [notificationPriority, setNotificationPriority] = useState(t("sr_high_priority"))
+  const [notificationRecipients, setNotificationRecipients] = useState(t("sr_all_recipients"))
   const [refreshing, setRefreshing] = useState(false)
   const [routes, setRoutes] = useState<Route[]>([])
   const [updates, setUpdates] = useState<Update[]>([])
@@ -174,7 +176,7 @@ export default function SafeRoutes() {
   const [toLocation, setToLocation] = useState("Adyar")
   const [routeRiskLevel, setRouteRiskLevel] = useState<"high" | "medium" | "low" | null>(null)
   const [showRouteRisk, setShowRouteRisk] = useState(false)
-  const [riskRoutes, setRiskRoutes] = useState<{
+  const [riskRoutes] = useState<{
     high: L.Polyline | null
     medium: L.Polyline | null
     low: L.Polyline | null
@@ -186,28 +188,35 @@ export default function SafeRoutes() {
   const [avoidFloodZones, setAvoidFloodZones] = useState(true)
 
   const mapRef = useRef<L.Map | null>(null)
+  const routeLayersRef = useRef<L.Layer[]>([])
+  const [plannedRouteInfo, setPlannedRouteInfo] = useState<{
+    distanceKm: number
+    durationMin: number
+    riskLevel: string
+    source: string
+  } | null>(null)
 
   const stats = [
     {
-      title: "Active Evacuations",
+      title: t("sr_active_evacuations"),
       value: "3",
       icon: <AlertTriangle className="text-red-500" size={20} />,
       className: "border-red-100",
     },
     {
-      title: "Blocked Roads",
+      title: t("sr_blocked_roads"),
       value: "12",
       icon: <AlertCircle className="text-orange-500" size={20} />,
       className: "border-orange-100",
     },
     {
-      title: "Safe Routes",
+      title: t("nav_routes"),
       value: "8",
       icon: <CheckCircle2 className="text-green-500" size={20} />,
       className: "border-green-100",
     },
     {
-      title: "Active Users",
+      title: t("sr_active_users"),
       value: "1,247",
       icon: <Users className="text-blue-500" size={20} />,
       className: "border-blue-100",
@@ -295,7 +304,7 @@ export default function SafeRoutes() {
         status: statusOptions[index] as "Open" | "Warning" | "Closed",
         statusColor: statusColorOptions[index],
         updated: updatedOptions[index],
-        startPoint: district.coordinates,
+        startPoint: district.coordinates as [number, number],
         endPoint: [endLat, endLng],
         district: district.name,
       }
@@ -306,9 +315,9 @@ export default function SafeRoutes() {
     const generatedUpdates: Update[] = tamilNaduRoutes.slice(0, 3).map((route, index) => {
       const severityOptions = ["High", "Medium", "Low"]
       const descriptionOptions = [
-        `Road closure due to flooding in ${route.district}`,
-        `Heavy traffic congestion in ${route.district}`,
-        `Route cleared and reopened in ${route.district}`,
+        t("sr_desc_road_closure").replace("{district}", route.district),
+        t("sr_desc_heavy_traffic").replace("{district}", route.district),
+        t("sr_desc_route_cleared").replace("{district}", route.district),
       ]
 
       return {
@@ -317,7 +326,7 @@ export default function SafeRoutes() {
           hour: "2-digit",
           minute: "2-digit",
         }),
-        title: `${route.district} ${index === 0 ? "Bridge" : index === 1 ? "Highway Exit" : "Route"}`,
+        title: `${route.district} ${index === 0 ? t("sr_update_bridge") : index === 1 ? t("sr_update_highway") : t("sr_update_route")}`,
         description: descriptionOptions[index],
         severity: severityOptions[index] as "High" | "Medium" | "Low",
       }
@@ -328,14 +337,14 @@ export default function SafeRoutes() {
     const generatedCommunications: Communication[] = [
       {
         id: "comm1",
-        title: "Emergency evacuation required for Chennai area",
+        title: t("sr_comm_1"),
         time: new Date(Date.now() - 1000 * 60 * 15).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         recipients: "1,247",
         status: "Delivered",
       },
       {
         id: "comm2",
-        title: "New safe route available via Coimbatore East",
+        title: t("sr_comm_2"),
         time: new Date(Date.now() - 1000 * 60 * 30).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         recipients: "892",
         status: "Delivered",
@@ -423,7 +432,7 @@ export default function SafeRoutes() {
     // In a real application, this would be based on actual road data
     const nodes: GraphNode[] = tamilNaduDistricts.map((district) => ({
       id: district.name,
-      coordinates: district.coordinates,
+      coordinates: district.coordinates as [number, number],
       connections: [],
     }))
 
@@ -618,7 +627,7 @@ export default function SafeRoutes() {
         id: `comm${communications.length + 1}`,
         title: notificationMessage,
         time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        recipients: notificationRecipients === "All Recipients" ? "1,247" : "500",
+        recipients: notificationRecipients === t("sr_all_recipients") ? "1,247" : "500",
         status: "Delivered",
       }
 
@@ -627,8 +636,8 @@ export default function SafeRoutes() {
 
       // Show success notification
       addAlert({
-        title: "Notification Sent",
-        message: `Your emergency notification has been sent to ${notificationRecipients}`,
+        title: t("sr_notif_sent_title"),
+        message: t("sr_notif_sent_desc").replace("{recipients}", notificationRecipients),
         type: "success",
       })
     } catch (error) {
@@ -636,8 +645,8 @@ export default function SafeRoutes() {
 
       // Show error notification
       addAlert({
-        title: "Notification Failed",
-        message: "There was an error sending your notification. Please try again.",
+        title: t("sr_notif_failed_title"),
+        message: t("sr_notif_failed_desc"),
         type: "error",
       })
     } finally {
@@ -772,7 +781,7 @@ export default function SafeRoutes() {
     // Create custom line style based on route color
     const createPlan = () =>
       L.Routing.plan([L.latLng(start), L.latLng(end)], {
-        createMarker: (i, waypoint, n) => {
+        createMarker: (i, waypoint) => {
           const marker = L.marker(waypoint.latLng, {
             draggable: true,
             icon: L.icon({
@@ -800,6 +809,8 @@ export default function SafeRoutes() {
           { color: "white", opacity: 0.3, weight: 2 },
         ],
         addWaypoints: false,
+        extendToWaypoints: false,
+        missingRouteTolerance: 0,
       },
       router: L.Routing.osrmv1({
         serviceUrl: "https://router.project-osrm.org/route/v1",
@@ -814,6 +825,8 @@ export default function SafeRoutes() {
           { color: "white", opacity: 0.8, weight: 6 },
           { color: "blue", opacity: 0.5, weight: 2 },
         ],
+        extendToWaypoints: false,
+        missingRouteTolerance: 0,
       },
     }).addTo(map)
 
@@ -826,157 +839,123 @@ export default function SafeRoutes() {
     return routingControl
   }
 
-  // Generate multiple route options with different risk levels
-  const generateMultipleRoutes = (map: L.Map, start: [number, number], end: [number, number]) => {
-    // Clear existing routes
-    if (riskRoutes.high) map.removeLayer(riskRoutes.high)
-    if (riskRoutes.medium) map.removeLayer(riskRoutes.medium)
-    if (riskRoutes.low) map.removeLayer(riskRoutes.low)
-
-    // Generate three different routes with varying risk levels
-    const routes = [
-      {
-        risk: "high",
-        color: "red",
-        waypoints: [start, [(start[0] + end[0]) / 2 + 0.05, (start[1] + end[1]) / 2 + 0.05], end],
-      },
-      {
-        risk: "medium",
-        color: "orange",
-        waypoints: [start, [(start[0] + end[0]) / 2 - 0.02, (start[1] + end[1]) / 2], end],
-      },
-      {
-        risk: "low",
-        color: "green",
-        waypoints: [start, [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2 - 0.05], end],
-      },
-    ]
-
-    // Draw all routes with their respective colors
-    const newRiskRoutes = {
-      high: null as L.Polyline | null,
-      medium: null as L.Polyline | null,
-      low: null as L.Polyline | null,
-    }
-
-    routes.forEach((route) => {
-      // Create polylines for each route with appropriate color
-      const polyline = L.polyline(route.waypoints as L.LatLngExpression[], {
-        color: route.color,
-        weight: route.risk === "high" ? 3 : route.risk === "medium" ? 4 : 5,
-        opacity: 0.8,
-        dashArray: route.risk === "high" ? "5, 10" : route.risk === "medium" ? "5, 5" : undefined,
-      }).addTo(map)
-
-      // Add popup to show risk level when clicked
-      polyline.bindPopup(`<b>${route.risk.charAt(0).toUpperCase() + route.risk.slice(1)} Risk Route</b>`)
-
-      // Store the polyline reference
-      if (route.risk === "high") newRiskRoutes.high = polyline
-      else if (route.risk === "medium") newRiskRoutes.medium = polyline
-      else newRiskRoutes.low = polyline
-    })
-
-    setRiskRoutes(newRiskRoutes)
-    return newRiskRoutes
-  }
-
-  const calculateSafeRoute = (e: FormEvent) => {
+  const calculateSafeRoute = async (e: FormEvent) => {
     e.preventDefault()
 
     if (!fromLocation.trim() || !toLocation.trim()) {
       addAlert({
-        title: "Missing Information",
-        message: "Please enter both starting point and destination",
+        title: t("sr_missing_info_title"),
+        message: t("sr_missing_info_desc"),
         type: "error",
       })
       return
     }
 
-    // Find coordinates for the locations
     const fromDistrict = tamilNaduDistricts.find((d) => d.name.toLowerCase().includes(fromLocation.toLowerCase()))
     const toDistrict = tamilNaduDistricts.find((d) => d.name.toLowerCase().includes(toLocation.toLowerCase()))
 
-    if (fromDistrict && toDistrict) {
-      // Remove existing routing control
-      if (routingControl && mapRef.current) {
-        mapRef.current.removeControl(routingControl)
-      }
-
-      // Clear existing risk routes
-      if (mapRef.current) {
-        if (riskRoutes.high) mapRef.current.removeLayer(riskRoutes.high)
-        if (riskRoutes.medium) mapRef.current.removeLayer(riskRoutes.medium)
-        if (riskRoutes.low) mapRef.current.removeLayer(riskRoutes.low)
-      }
-
-      // Calculate shortest path using Dijkstra's algorithm
-      const pathCoordinates = findShortestPath(fromDistrict.name, toDistrict.name, avoidFloodZones)
-      setShortestPath(pathCoordinates)
-
-      if (mapRef.current && pathCoordinates.length > 0) {
-        // Draw the shortest path
-        const shortestPathPolyline = L.polyline(pathCoordinates, {
-          color: "blue",
-          weight: 5,
-          opacity: 0.8,
-          dashArray: undefined,
-        }).addTo(mapRef.current)
-
-        shortestPathPolyline.bindPopup("<b>Shortest Safe Route</b><br>Calculated using Dijkstra's algorithm")
-
-        // Also generate alternative routes with different risk levels for comparison
-        generateMultipleRoutes(mapRef.current, fromDistrict.coordinates, toDistrict.coordinates)
-
-        // Add markers for start and end points
-        const startMarker = L.marker(fromDistrict.coordinates, {
-          icon: L.icon({
-            iconUrl:
-              "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png",
-            shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png",
-            iconSize: [25, 41],
-            iconAnchor: [12, 41],
-            popupAnchor: [1, -34],
-            shadowSize: [41, 41],
-          }),
-        }).addTo(mapRef.current)
-
-        const endMarker = L.marker(toDistrict.coordinates, {
-          icon: L.icon({
-            iconUrl:
-              "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png",
-            shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png",
-            iconSize: [25, 41],
-            iconAnchor: [12, 41],
-            popupAnchor: [1, -34],
-            shadowSize: [41, 41],
-          }),
-        }).addTo(mapRef.current)
-
-        startMarker.bindPopup(`<b>Start: ${fromLocation}</b>`)
-        endMarker.bindPopup(`<b>Destination: ${toLocation}</b>`)
-
-        // Center map between the two points
-        const centerLat = (fromDistrict.coordinates[0] + toDistrict.coordinates[0]) / 2
-        const centerLng = (fromDistrict.coordinates[1] + toDistrict.coordinates[1]) / 2
-        setMapCenter([centerLat, centerLng])
-        setMapZoom(11)
-      }
-
-      setShowRouteRisk(true)
-
+    if (!fromDistrict || !toDistrict) {
       addAlert({
-        title: "Safe Route Calculated",
-        message: `Shortest safe route from ${fromLocation} to ${toLocation} calculated using Dijkstra's algorithm`,
-        type: "success",
-      })
-    } else {
-      addAlert({
-        title: "Location Not Found",
-        message: "One or both locations could not be found. Try using district names in Tamil Nadu.",
+        title: t("sr_location_not_found_title"),
+        message: t("sr_location_not_found_desc"),
         type: "warning",
       })
+      return
     }
+
+    const map = mapRef.current
+    if (!map) return
+
+    if (routingControl) {
+      map.removeControl(routingControl)
+    }
+    ;[riskRoutes.high, riskRoutes.medium, riskRoutes.low].forEach((layer) => {
+      if (layer) map.removeLayer(layer)
+    })
+    routeLayersRef.current.forEach((layer) => map.removeLayer(layer))
+    routeLayersRef.current = []
+
+    const fromCoords = fromDistrict.coordinates as [number, number]
+    const toCoords = toDistrict.coordinates as [number, number]
+    const iconFor = (url: string) =>
+      L.icon({
+        iconUrl: url,
+        shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png",
+        iconSize: [25, 41],
+        iconAnchor: [12, 41],
+        popupAnchor: [1, -34],
+        shadowSize: [41, 41],
+      })
+    const greenIcon = "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png"
+    const redIcon = "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png"
+
+    try {
+      const plan = await planSafeRoute(fromCoords, toCoords)
+      const rec = plan.routes[plan.recommendedIndex] ?? plan.routes[0]
+      if (!rec) throw new Error("No route returned by planner")
+
+      plan.routes.forEach((r, idx) => {
+        const isRec = idx === plan.recommendedIndex
+        const line = L.polyline(r.geometry, {
+          color: isRec ? (r.riskLevel === "Low" ? "green" : "#2563eb") : "#94a3b8",
+          weight: isRec ? 6 : 3,
+          opacity: isRec ? 0.9 : 0.7,
+          dashArray: isRec ? undefined : "5, 8",
+        }).addTo(map)
+        line.bindPopup(
+          `<b>${isRec ? t("sr_recommended_route") : t("sr_alternative_route")}</b><br>${r.distanceKm} km · ~${r.durationMin} min<br>${t("sr_flood_risk")}: ${r.riskLevel}` +
+            (r.zonesHit.length ? `<br>${t("sr_passes_near")}: ${r.zonesHit.join(", ")}` : "")
+        )
+        routeLayersRef.current.push(line)
+      })
+
+      routeLayersRef.current.push(
+        L.marker(fromCoords, { icon: iconFor(greenIcon) }).addTo(map).bindPopup(`<b>${t("sr_start_label")}: ${fromLocation}</b>`),
+        L.marker(toCoords, { icon: iconFor(redIcon) }).addTo(map).bindPopup(`<b>${t("sr_destination_label")}: ${toLocation}</b>`)
+      )
+
+      setShortestPath(rec.geometry)
+      setRouteRiskLevel(rec.riskLevel === "Medium" ? "medium" : rec.riskLevel === "Low" ? "low" : "high")
+      setPlannedRouteInfo({
+        distanceKm: rec.distanceKm,
+        durationMin: rec.durationMin,
+        riskLevel: rec.riskLevel,
+        source: plan.source,
+      })
+      setMapCenter([(fromCoords[0] + toCoords[0]) / 2, (fromCoords[1] + toCoords[1]) / 2])
+      setMapZoom(rec.distanceKm > 120 ? 8 : rec.distanceKm > 40 ? 10 : 12)
+      setShowRouteRisk(true)
+      addAlert({
+        title: t("sr_route_calculated_title"),
+        message: t("sr_route_calculated_msg").replace("{from}", fromLocation).replace("{to}", toLocation).replace("{km}", String(rec.distanceKm)).replace("{min}", String(rec.durationMin)).replace("{risk}", rec.riskLevel),
+        type: "success",
+      })
+      return
+    } catch (err) {
+      console.error("Live route planning failed, using district graph fallback:", err)
+    }
+
+    // Fallback: district-graph Dijkstra estimate (straight district-to-district segments)
+    const pathCoordinates = findShortestPath(fromDistrict.name, toDistrict.name, avoidFloodZones)
+    setShortestPath(pathCoordinates)
+    if (pathCoordinates.length > 0) {
+      const line = L.polyline(pathCoordinates, { color: "blue", weight: 5, opacity: 0.8 }).addTo(map)
+      line.bindPopup(`<b>${t("sr_fallback_route")}</b><br>${t("sr_fallback_desc")}`)
+      routeLayersRef.current.push(line)
+      routeLayersRef.current.push(
+        L.marker(fromCoords, { icon: iconFor(greenIcon) }).addTo(map).bindPopup(`<b>${t("sr_start_label")}: ${fromLocation}</b>`),
+        L.marker(toCoords, { icon: iconFor(redIcon) }).addTo(map).bindPopup(`<b>${t("sr_destination_label")}: ${toLocation}</b>`)
+      )
+      setMapCenter([(fromCoords[0] + toCoords[0]) / 2, (fromCoords[1] + toCoords[1]) / 2])
+      setMapZoom(11)
+    }
+    setPlannedRouteInfo(null)
+    setShowRouteRisk(true)
+    addAlert({
+      title: t("sr_route_fallback_title"),
+      message: t("sr_route_fallback_desc").replace("{from}", fromLocation).replace("{to}", toLocation),
+      type: "warning",
+    })
   }
 
   if (isLoading) {
@@ -1014,7 +993,7 @@ export default function SafeRoutes() {
                       mapType === "street" ? "bg-blue-50 text-blue-600" : "text-gray-600"
                     }`}
                   >
-                    {mapType === "street" ? "Street View" : "Satellite View"}
+                    {mapType === "street" ? t("sr_street_view") : t("sr_satellite_view")}
                   </button>
                 </div>
                 <div className="flex gap-2">
@@ -1039,27 +1018,27 @@ export default function SafeRoutes() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                   <div>
                     <label htmlFor="fromLocation" className="block text-sm font-medium text-gray-700 mb-1">
-                      From
+                      {t("sr_from")}
                     </label>
                     <input
                       id="fromLocation"
                       type="text"
                       value={fromLocation}
                       onChange={(e) => setFromLocation(e.target.value)}
-                      placeholder="Enter starting point"
+                      placeholder={t("sr_enter_start")}
                       className="w-full p-2 border rounded-lg"
                     />
                   </div>
                   <div>
                     <label htmlFor="toLocation" className="block text-sm font-medium text-gray-700 mb-1">
-                      To
+                      {t("sr_to")}
                     </label>
                     <input
                       id="toLocation"
                       type="text"
                       value={toLocation}
                       onChange={(e) => setToLocation(e.target.value)}
-                      placeholder="Enter destination"
+                      placeholder={t("sr_enter_dest")}
                       className="w-full p-2 border rounded-lg"
                     />
                   </div>
@@ -1073,14 +1052,14 @@ export default function SafeRoutes() {
                     className="rounded"
                   />
                   <label htmlFor="avoidFloodZones" className="text-sm font-medium text-gray-700">
-                    Avoid flood-affected areas
+                    {t("sr_avoid_flood")}
                   </label>
                 </div>
                 <div className="flex justify-between items-center">
                   <div className="flex items-center gap-4">
                     {showRouteRisk && (
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium">Risk Level:</span>
+                        <span className="text-sm font-medium">{t("sr_risk_level")}</span>
                         <span
                           className={`px-2 py-1 rounded-full text-xs ${
                             routeRiskLevel === "high"
@@ -1091,36 +1070,43 @@ export default function SafeRoutes() {
                           }`}
                         >
                           {routeRiskLevel === "high"
-                            ? "High Risk"
+                            ? t("sr_risk_high")
                             : routeRiskLevel === "medium"
-                              ? "Medium Risk"
-                              : "Low Risk"}
+                              ? t("sr_risk_medium")
+                              : t("sr_risk_low")}
                         </span>
                       </div>
                     )}
                   </div>
                   <button type="submit" className="bg-blue-500 text-white px-4 py-2 rounded-lg hover:bg-blue-600">
-                    Find Safe Route
+                    {t("sr_find_safe_route")}
                   </button>
                 </div>
               </form>
 
+              {plannedRouteInfo && (
+                <div className="border-t pt-3 mt-3 text-sm text-gray-700">
+                  {t("sr_live_route")}: <b>{plannedRouteInfo.distanceKm} km</b> · ~<b>{plannedRouteInfo.durationMin} {t("sr_min")}</b> ·
+                  {t("sr_flood_risk")} <b>{plannedRouteInfo.riskLevel}</b> ({plannedRouteInfo.source})
+                </div>
+              )}
+
               {/* Risk Level Legend */}
               {showRouteRisk && (
                 <div className="border-t pt-3 mt-3">
-                  <p className="text-sm font-medium mb-2">Route Risk Levels:</p>
+                  <p className="text-sm font-medium mb-2">{t("sr_route_risk_levels")}</p>
                   <div className="flex gap-4">
                     <div className="flex items-center gap-1">
                       <div className="w-4 h-4 rounded-full bg-red-500"></div>
-                      <span className="text-xs font-medium">High Risk - Avoid</span>
+                      <span className="text-xs font-medium">{t("sr_high_avoid")}</span>
                     </div>
                     <div className="flex items-center gap-1">
                       <div className="w-4 h-4 rounded-full bg-orange-500"></div>
-                      <span className="text-xs font-medium">Medium Risk - Caution</span>
+                      <span className="text-xs font-medium">{t("sr_medium_caution")}</span>
                     </div>
                     <div className="flex items-center gap-1">
                       <div className="w-4 h-4 rounded-full bg-green-500"></div>
-                      <span className="text-xs font-medium">Low Risk - Safe</span>
+                      <span className="text-xs font-medium">{t("sr_low_safe")}</span>
                     </div>
                   </div>
                 </div>
@@ -1135,9 +1121,11 @@ export default function SafeRoutes() {
               zoom={mapZoom}
               style={{ height: "100%", width: "100%" }}
               zoomControl={false}
-              whenCreated={(map) => {
-                mapRef.current = map
-                map.on("click", handleMapClick)
+              ref={(mapInstance) => {
+                if (mapInstance && !mapRef.current) {
+                  mapRef.current = mapInstance
+                  mapInstance.on("click", handleMapClick)
+                }
               }}
             >
               <ChangeView center={mapCenter} zoom={mapZoom} />
@@ -1438,7 +1426,7 @@ export default function SafeRoutes() {
                     if (e.target.value !== "All Districts") {
                       const district = tamilNaduDistricts.find((d) => d.name === e.target.value)
                       if (district) {
-                        setMapCenter(district.coordinates)
+                        setMapCenter(district.coordinates as [number, number])
                         setMapZoom(11)
                       }
                     } else {
@@ -1498,12 +1486,12 @@ export default function SafeRoutes() {
         <div className="space-y-6">
           {/* Push Notifications */}
           <div className="bg-white rounded-xl shadow-sm p-4">
-            <h2 className="text-xl font-semibold mb-4">Push Notifications</h2>
+            <h2 className="text-xl font-semibold mb-4">{t("sr_push_notifications")}</h2>
             <form onSubmit={handleSendNotification} className="space-y-4">
               <textarea
                 value={notificationMessage}
                 onChange={(e) => setNotificationMessage(e.target.value)}
-                placeholder="Enter notification message..."
+                placeholder={t("sr_enter_notif_message")}
                 className="w-full p-3 border rounded-lg h-32"
                 required
               />
@@ -1513,18 +1501,18 @@ export default function SafeRoutes() {
                   value={notificationRecipients}
                   onChange={(e) => setNotificationRecipients(e.target.value)}
                 >
-                  <option>All Recipients</option>
-                  <option>Affected Areas Only</option>
-                  <option>Emergency Personnel</option>
+                  <option>{t("sr_all_recipients")}</option>
+                  <option>{t("sr_affected_only")}</option>
+                  <option>{t("sr_emergency_personnel")}</option>
                 </select>
                 <select
                   className="p-2 border rounded-lg"
                   value={notificationPriority}
-                  onChange={(e) => setNotificationPriority(e.target.value as any)}
+                  onChange={(e) => setNotificationPriority(e.target.value)}
                 >
-                  <option>High Priority</option>
-                  <option>Medium Priority</option>
-                  <option>Low Priority</option>
+                  <option>{t("sr_high_priority")}</option>
+                  <option>{t("sr_medium_priority")}</option>
+                  <option>{t("sr_low_priority")}</option>
                 </select>
               </div>
               <button
@@ -1535,12 +1523,12 @@ export default function SafeRoutes() {
                 {sendingNotification ? (
                   <>
                     <LoadingSpinner size="sm" color="white" />
-                    <span>Sending...</span>
+                    <span>{t("sr_sending")}</span>
                   </>
                 ) : (
                   <>
                     <Send size={20} />
-                    <span>Send Notification</span>
+                    <span>{t("sr_send_notification")}</span>
                   </>
                 )}
               </button>
@@ -1549,7 +1537,7 @@ export default function SafeRoutes() {
 
           {/* Recent Updates */}
           <div className="bg-white rounded-xl shadow-sm p-4">
-            <h2 className="text-xl font-semibold mb-4">Recent Updates</h2>
+            <h2 className="text-xl font-semibold mb-4">{t("sr_recent_updates")}</h2>
             <div className="space-y-4">
               {updates.map((update) => (
                 <div key={update.id} className="border-l-4 border-l-blue-500 pl-4 py-2">
@@ -1567,7 +1555,7 @@ export default function SafeRoutes() {
                             : "bg-green-100 text-green-600"
                       }`}
                     >
-                      {update.severity}
+                      {update.severity === "High" ? t("sr_risk_high") : update.severity === "Medium" ? t("sr_risk_medium") : t("sr_risk_low")}
                     </span>
                   </div>
                   <p className="text-xs text-gray-400 mt-1">{update.time}</p>
@@ -1578,15 +1566,15 @@ export default function SafeRoutes() {
 
           {/* Recent Communications */}
           <div className="bg-white rounded-xl shadow-sm p-4">
-            <h2 className="text-xl font-semibold mb-4">Recent Communications</h2>
+            <h2 className="text-xl font-semibold mb-4">{t("sr_recent_communications")}</h2>
             <div className="space-y-4">
-              {communications.map((comm, index) => (
+              {communications.map((comm) => (
                 <div key={comm.id} className="border-t pt-4 first:border-t-0 first:pt-0">
                   <h3 className="font-medium">{comm.title}</h3>
                   <div className="flex justify-between items-center mt-2 text-sm text-gray-500">
                     <span>{comm.time}</span>
-                    <span>{comm.recipients} recipients</span>
-                    <span className="text-green-500">{comm.status}</span>
+                    <span>{comm.recipients} {t("sr_recipients")}</span>
+                    <span className="text-green-500">{comm.status === "Delivered" ? t("sr_delivered") : comm.status}</span>
                   </div>
                 </div>
               ))}
@@ -1600,7 +1588,7 @@ export default function SafeRoutes() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg p-6 w-full max-w-md">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-xl font-semibold">Route Details</h3>
+              <h3 className="text-xl font-semibold">{t("sr_route_details")}</h3>
               <button onClick={() => setShowRouteDetails(null)} className="p-1 rounded-full hover:bg-gray-100">
                 <X size={20} />
               </button>
@@ -1609,35 +1597,35 @@ export default function SafeRoutes() {
             {routes.find((r) => r.id === showRouteDetails) && (
               <div className="space-y-4">
                 <div>
-                  <h4 className="text-sm font-medium text-gray-500">Route Name</h4>
+                  <h4 className="text-sm font-medium text-gray-500">{t("sr_route_name")}</h4>
                   <p className="font-medium">{routes.find((r) => r.id === showRouteDetails)?.name}</p>
                 </div>
 
                 <div>
-                  <h4 className="text-sm font-medium text-gray-500">District</h4>
+                  <h4 className="text-sm font-medium text-gray-500">{t("map_district")}</h4>
                   <p>{routes.find((r) => r.id === showRouteDetails)?.district}</p>
                 </div>
 
                 <div>
-                  <h4 className="text-sm font-medium text-gray-500">Status</h4>
+                  <h4 className="text-sm font-medium text-gray-500">{t("alerts_status")}</h4>
                   <p className={routes.find((r) => r.id === showRouteDetails)?.statusColor}>
                     {routes.find((r) => r.id === showRouteDetails)?.status}
                   </p>
                 </div>
 
                 <div>
-                  <h4 className="text-sm font-medium text-gray-500">Last Updated</h4>
+                  <h4 className="text-sm font-medium text-gray-500">{t("sr_last_updated")}</h4>
                   <p>{routes.find((r) => r.id === showRouteDetails)?.updated}</p>
                 </div>
 
                 <div>
-                  <h4 className="text-sm font-medium text-gray-500">Traffic Conditions</h4>
+                  <h4 className="text-sm font-medium text-gray-500">{t("sr_traffic_conditions")}</h4>
                   <p>
                     {routes.find((r) => r.id === showRouteDetails)?.status === "Open"
-                      ? "Clear traffic, route is fully operational"
+                      ? t("sr_traffic_clear")
                       : routes.find((r) => r.id === showRouteDetails)?.status === "Warning"
-                        ? "Heavy traffic, expect delays"
-                        : "Route closed due to flooding"}
+                        ? t("sr_traffic_heavy")
+                        : t("sr_traffic_closed")}
                   </p>
                 </div>
 
@@ -1648,8 +1636,8 @@ export default function SafeRoutes() {
                       const route = routes.find((r) => r.id === showRouteDetails)
                       if (route) {
                         addAlert({
-                          title: "Route Shared",
-                          message: `You've shared information about ${route.name}`,
+                          title: t("sr_route_shared_title"),
+                          message: t("sr_route_shared_msg").replace("{route}", route.name),
                           type: "info",
                         })
                       }
@@ -1657,7 +1645,7 @@ export default function SafeRoutes() {
                     }}
                     className="px-4 py-2 border rounded-lg"
                   >
-                    Share
+                    {t("sr_share")}
                   </button>
                   <button
                     onClick={() => {
@@ -1671,8 +1659,8 @@ export default function SafeRoutes() {
                         const newUpdate: Update = {
                           id: `update${updates.length + 1}`,
                           time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                          title: `Navigation to ${route.name}`,
-                          description: `Navigation started to ${route.district} via ${route.name}`,
+                          title: t("sr_navigation_to").replace("{route}", route.name),
+                          description: t("sr_navigation_started").replace("{district}", route.district).replace("{route}", route.name),
                           severity: "Low",
                         }
                         setUpdates([newUpdate, ...updates])
@@ -1682,7 +1670,7 @@ export default function SafeRoutes() {
                     className="px-4 py-2 bg-blue-500 text-white rounded-lg flex items-center gap-2"
                   >
                     <Navigation size={16} />
-                    <span>Navigate</span>
+                    <span>{t("sr_navigate")}</span>
                   </button>
                 </div>
               </div>
